@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -32,7 +32,8 @@ class ReopenIn(BaseModel):
 class InstallationOut(ApiModel):
     id: uuid.UUID
     kind: InstallationKind
-    installed_on: datetime | None = None
+    installed_on: date | None = None
+    """The warranty clock runs from here, so the client area shows it."""
     site_name: str | None = None
     address: str | None = None
 

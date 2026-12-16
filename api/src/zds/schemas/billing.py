@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +47,6 @@ class InvoiceOut(ApiModel):
 
 class FeeScheduleOut(ApiModel):
     version: int
-    effective_from: datetime | None = None
+    effective_from: date | None = None
     call_out_fee: int
     currency: str

@@ -99,6 +99,7 @@ async def get_fault(fault: ScopedFault, session: SessionDep) -> FaultDetailOut:
         detail.installation = InstallationOut(
             id=installation.id,
             kind=installation.kind,
+            installed_on=installation.installed_on,
             site_name=site.name,
             address=site.address,
         )
@@ -210,6 +211,7 @@ async def my_installations(user: CurrentUser, session: SessionDep) -> list[Insta
         InstallationOut(
             id=installation.id,
             kind=installation.kind,
+            installed_on=installation.installed_on,
             site_name=site.name,
             address=site.address,
         )

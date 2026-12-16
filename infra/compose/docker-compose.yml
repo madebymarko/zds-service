@@ -21,14 +21,16 @@ services:
 
   api:
     build:
-      context: ../../api
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: api/Dockerfile
     command: >
       uvicorn zds.main:app --host 0.0.0.0 --port 8000 --reload
       --loop uvloop --http httptools
     environment:
       DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
       SESSION_SECRET: dev-only-not-a-real-secret
+      # Local dev is plain http, and a Secure cookie will not travel over it.
+      SECURE_COOKIES: "false"
       EMAIL_DRIVER: console
       CORS_ORIGINS: http://localhost:5173
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -43,8 +45,8 @@ services:
 
   worker:
     build:
-      context: ../../api
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: api/Dockerfile
     command: python -m worker.main
     environment:
       DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
@@ -53,7 +55,7 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
     volumes:
       - "../../api/src:/app/src:rw"
-      - "../../worker/src:/app/worker-src:rw"
+      - "../../worker/src:/worker/src:rw"
     depends_on:
       db: { condition: service_healthy }
 

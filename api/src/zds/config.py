@@ -9,10 +9,10 @@ keys mean push delivery is skipped rather than crashing the worker.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -36,7 +36,12 @@ class Settings(BaseSettings):
     vapid_subject: str = "mailto:office@zds.example"
 
     warranty_window_days: int = 30
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # NoDecode: pydantic-settings would otherwise JSON-decode this before the
+    # validator below gets a chance, so a plain comma-separated CORS_ORIGINS
+    # would fail to parse.
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:5173"]
+    )
 
     session_cookie_name: str = "zds_session"
     session_cookie_domain: str | None = None

@@ -16,18 +16,17 @@ log = logging.getLogger("zds.email")
 
 async def send_sign_in_code(email: str, code: str, settings: Settings) -> None:
     if settings.email_driver == "console":
+        minutes = settings.otp_ttl_seconds // 60
         log.warning(
             "\n"
-            "  ┌─────────────────────────────────────────────┐\n"
-            "  │  ZDS sign-in code for %-21s │\n"
-            "  │                                             │\n"
-            "  │      %-6s                                 │\n"
-            "  │                                             │\n"
-            "  │  Valid for %-4s minutes.                     │\n"
-            "  └─────────────────────────────────────────────┘",
+            "  ───────────────────────────────────────────────\n"
+            "   ZDS sign-in code for %s\n"
+            "\n"
+            "        %s      (valid for %s minutes)\n"
+            "  ───────────────────────────────────────────────",
             email,
             code,
-            settings.otp_ttl_seconds // 60,
+            minutes,
         )
         return
 
