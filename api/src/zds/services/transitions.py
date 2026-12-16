@@ -62,6 +62,34 @@ class TransitionResult:
     assigned_to: uuid.UUID | None
 
 
+async def _own_the_transaction(session: AsyncSession) -> None:
+    """Close the implicit read transaction the request's dependencies opened.
+
+    SQLAlchemy autobegins on the first read, so by the time a route calls in
+    here, ``current_user`` and ``scoped_fault`` have already started a
+    transaction. This function owns its transaction — that is the whole point of
+    it — so that one has to be closed first.
+
+    It is closed with a commit rather than a rollback. A rollback would expire
+    every object the session holds, including the fault the route is about to
+    return, and the next attribute read would then try to load it outside the
+    async greenlet. A commit on a read-only transaction writes nothing and,
+    with ``expire_on_commit=False``, leaves those objects usable.
+
+    Pending writes are refused rather than committed: callers pass their extra
+    writes in as ``side_effect``, which is what keeps them atomic with the state
+    change.
+    """
+    if not session.in_transaction():
+        return
+    if session.new or session.dirty or session.deleted:
+        raise RuntimeError(
+            "a transition was called with unsaved changes on the session; "
+            "pass them as side_effect so they are atomic with the state change"
+        )
+    await session.commit()
+
+
 async def transition(
     session: AsyncSession,
     *,
@@ -80,6 +108,8 @@ async def transition(
         NotPermitted: The actor's role may not make it, or a technician tried to
             work a fault that is not assigned to them.
     """
+    await _own_the_transaction(session)
+
     async with session.begin():
         # Step 2 — lock the row. Everything below reads a state nobody else can
         # change until this transaction ends.
@@ -213,6 +243,8 @@ async def report_fault(
 
     A reopened fault carries ``parent_call_out_waived``: no second call-out fee.
     """
+    await _own_the_transaction(session)
+
     async with session.begin():
         row = await session.execute(
             select(Installation.id, Site.client_id)

@@ -44,3 +44,9 @@ class InvalidRequest(DomainError):
     """The request is well-formed but cannot be satisfied."""
 
     status_code = 422
+
+
+class NotAuthenticated(DomainError):
+    """Nobody is signed in, or the session has expired."""
+
+    status_code = 401

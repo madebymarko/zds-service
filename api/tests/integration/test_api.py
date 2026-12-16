@@ -1,0 +1,447 @@
+"""Phase 4: the required integration suite, driven through the HTTP API.
+
+These are the outcomes the build spec names. They run against a real database
+and the real app, through real sign-in.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import date
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+
+from zds.auth import otp
+from zds.config import Settings, get_settings
+from zds.main import create_app
+
+pytestmark = pytest.mark.usefixtures("clean_faults")
+
+# https so httpx will send the Secure session cookie; ASGITransport does no TLS.
+BASE_URL = "https://testserver"
+
+
+def make_settings(**overrides: Any) -> Settings:
+    return Settings(
+        database_url=__import__("os").environ["DATABASE_URL"],
+        session_secret="test-secret",
+        anthropic_api_key=None,
+        email_driver="console",
+        otp_requests_per_email_per_hour=100,
+        otp_requests_per_ip_per_hour=500,
+        **overrides,
+    )
+
+
+@pytest_asyncio.fixture
+async def api(engine) -> AsyncIterator[AsyncClient]:  # type: ignore[no-untyped-def]
+    app = create_app()
+    settings = make_settings()
+    app.dependency_overrides[get_settings] = lambda: settings
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        client.zds_settings = settings  # type: ignore[attr-defined]
+        yield client
+
+
+async def sign_in(api: AsyncClient, email: str, sessions) -> None:  # type: ignore[no-untyped-def]
+    """Sign in for real: request a code, read it, verify it, keep the cookie."""
+    settings = api.zds_settings  # type: ignore[attr-defined]
+    async with sessions() as session:
+        issued = await otp.request_code(session, email=email, settings=settings, ip="127.0.0.1")
+    assert issued.code is not None, f"no code issued for {email}"
+
+    response = await api.post("/auth/verify", json={"email": email, "code": issued.code})
+    assert response.status_code == 200, response.text
+    assert api.cookies.get("zds_session"), "no session cookie was set"
+
+
+async def installation_for(sessions, client_name: str, *, recent: bool) -> uuid.UUID:  # type: ignore[no-untyped-def]
+    """A gate installation at a site inside or outside the warranty window."""
+    async with sessions() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT i.id FROM installations i "
+                    "JOIN sites s ON s.id = i.site_id "
+                    "JOIN clients c ON c.id = s.client_id "
+                    "WHERE c.name = :name "
+                    "  AND (current_date - s.installed_on <= 30) = :recent "
+                    "ORDER BY i.kind LIMIT 1"
+                ),
+                {"name": client_name, "recent": recent},
+            )
+        ).first()
+    assert row is not None, f"no {'recent' if recent else 'old'} installation for {client_name}"
+    return row[0]
+
+
+async def drive_to_resolved(
+    sessions,  # type: ignore[no-untyped-def]
+    *,
+    installation_id: uuid.UUID,
+    parts: list[tuple[str, int]],
+) -> uuid.UUID:
+    """Report, quote, accept, assign, start, log parts, resolve. Returns the fault id."""
+    app = create_app()
+    settings = make_settings()
+    app.dependency_overrides[get_settings] = lambda: settings
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        client.zds_settings = settings  # type: ignore[attr-defined]
+
+        await sign_in(client, "caretaker@bluestone.example", sessions)
+        reported = await client.post(
+            "/faults",
+            json={
+                "installation_id": str(installation_id),
+                "description": "The gate will not open.",
+            },
+        )
+        assert reported.status_code == 201, reported.text
+        fault_id = reported.json()["id"]
+
+        client.cookies.clear()
+        await sign_in(client, "office@zds.example", sessions)
+        quoted = await client.post(f"/faults/{fault_id}/quote")
+        assert quoted.status_code == 201, quoted.text
+
+        client.cookies.clear()
+        await sign_in(client, "caretaker@bluestone.example", sessions)
+        accepted = await client.post(f"/faults/{fault_id}/quote/accept")
+        assert accepted.status_code == 200, accepted.text
+
+        client.cookies.clear()
+        await sign_in(client, "office@zds.example", sessions)
+        assigned = await client.post(f"/faults/{fault_id}/assign", json={"technician_id": None})
+        assert assigned.status_code == 200, assigned.text
+        technician_id = assigned.json()["assigned_to"]
+
+        async with sessions() as session:
+            email = await session.scalar(
+                text("SELECT email FROM users WHERE id = :id"), {"id": technician_id}
+            )
+
+        client.cookies.clear()
+        await sign_in(client, email, sessions)
+        started = await client.post(f"/faults/{fault_id}/start")
+        assert started.status_code == 200, started.text
+
+        for description, cost in parts:
+            logged = await client.post(
+                f"/faults/{fault_id}/parts",
+                json={"description": description, "part_cost": cost},
+            )
+            assert logged.status_code == 201, logged.text
+
+        resolved = await client.post(f"/faults/{fault_id}/resolve", json={"reason": "done"})
+        assert resolved.status_code == 200, resolved.text
+
+    return uuid.UUID(fault_id)
+
+
+async def close_and_invoice(sessions, fault_id: uuid.UUID) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    app = create_app()
+    settings = make_settings()
+    app.dependency_overrides[get_settings] = lambda: settings
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE_URL) as client:
+        client.zds_settings = settings  # type: ignore[attr-defined]
+        await sign_in(client, "office@zds.example", sessions)
+        closed = await client.post(f"/faults/{fault_id}/close")
+        assert closed.status_code == 201, closed.text
+        return closed.json()
+
+
+class TestWarrantyOutcomes:
+    async def test_recent_install_no_parts_costs_nothing(self, sessions, seeded) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+        fault_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        invoice = await close_and_invoice(sessions, fault_id)
+
+        assert invoice["total"] == 0
+        assert invoice["call_out_amount"] == 0
+        assert invoice["warranty_applied"] is True
+        assert "Covered by workmanship warranty" in invoice["reason_text"]
+        assert "30-day window" in invoice["reason_text"]
+        assert "no parts were replaced" in invoice["reason_text"]
+
+    async def test_recent_install_one_part_is_charged_in_full(self, sessions, seeded) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+        fault_id = await drive_to_resolved(
+            sessions, installation_id=installation_id, parts=[("Gate motor capacitor", 12_500)]
+        )
+        invoice = await close_and_invoice(sessions, fault_id)
+
+        assert invoice["call_out_amount"] == 45_000
+        assert invoice["parts_amount"] == 12_500
+        assert invoice["total"] == 57_500
+        assert invoice["warranty_applied"] is False
+        assert "equipment failure rather than workmanship" in invoice["reason_text"]
+        assert "1 part(s) were replaced" in invoice["reason_text"]
+
+    async def test_old_install_is_charged(self, sessions, seeded) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+        fault_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        invoice = await close_and_invoice(sessions, fault_id)
+
+        assert invoice["call_out_amount"] == 45_000
+        assert invoice["total"] == 45_000
+        assert invoice["warranty_applied"] is False
+        assert "outside the 30-day window" in invoice["reason_text"]
+
+
+class TestDispatchGate:
+    async def test_dispatch_is_unreachable_without_client_acceptance(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        await api.post(f"/faults/{fault_id}/quote")
+
+        # The quote has not been accepted, so there is nobody to assign it to.
+        refused = await api.post(f"/faults/{fault_id}/assign", json={"technician_id": None})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"] == "IllegalTransition"
+
+    async def test_a_client_cannot_close_their_own_fault(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+        fault_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        refused = await api.post(f"/faults/{fault_id}/close")
+        assert refused.status_code == 403, refused.text
+
+
+class TestScoping:
+    async def test_another_clients_fault_id_returns_404(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """Not 403, and not someone else's data."""
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "ops@acme.example", sessions)
+        response = await api.get(f"/faults/{fault_id}")
+        assert response.status_code == 404, response.text
+
+    async def test_a_technician_requesting_an_unassigned_fault_gets_404(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "tendai@zds.example", sessions)
+        response = await api.get(f"/faults/{fault_id}")
+        assert response.status_code == 404, response.text
+
+    async def test_a_guessed_fault_id_returns_404(self, api: AsyncClient, sessions, seeded) -> None:
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        response = await api.get(f"/faults/{uuid.uuid4()}")
+        assert response.status_code == 404
+
+    async def test_signed_out_callers_get_401(self, api: AsyncClient, seeded) -> None:
+        assert (await api.get("/faults")).status_code == 401
+
+
+class TestReopening:
+    async def test_a_reopened_fault_carries_no_second_call_out_fee(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+        parent_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        parent_invoice = await close_and_invoice(sessions, parent_id)
+        assert parent_invoice["call_out_amount"] == 45_000
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        reopened = await api.post(
+            f"/faults/{parent_id}/reopen",
+            json={"description": "It is doing the same thing again."},
+        )
+        assert reopened.status_code == 201, reopened.text
+        child = reopened.json()
+        assert child["parent_call_out_waived"] is True
+        assert child["reopened_from"] == str(parent_id)
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        quote = await api.post(f"/faults/{child['id']}/quote")
+        assert quote.status_code == 201, quote.text
+        assert quote.json()["call_out_fee"] == 0
+        assert (
+            "No call-out is charged on a reopened fault"
+            in (quote.json()["warranty_condition_text"])
+        )
+
+
+class TestPinnedFees:
+    async def test_changing_the_fee_does_not_alter_an_existing_quote(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        quote = (await api.post(f"/faults/{fault_id}/quote")).json()
+        assert quote["call_out_fee"] == 45_000
+        assert quote["fee_schedule_version"] == 1
+
+        # A new fee takes effect today. The existing quote must not move.
+        async with sessions() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO fee_schedules (version, effective_from, call_out_fee, currency) "
+                    "VALUES (2, :today, 99000, 'ZAR')"
+                ),
+                {"today": date.today()},
+            )
+            await session.commit()
+        try:
+            again = (await api.get(f"/faults/{fault_id}/quote")).json()
+            assert again["call_out_fee"] == 45_000, "the pinned amount was rewritten"
+            assert again["fee_schedule_version"] == 1
+        finally:
+            # fee_schedules is append-only, so this row cannot be deleted
+            # through the ORM; drop it with the trigger disabled.
+            trigger = "fee_schedules_no_update_or_delete"
+            async with sessions() as session:
+                await session.execute(text(f"ALTER TABLE fee_schedules DISABLE TRIGGER {trigger}"))
+                await session.execute(text("DELETE FROM fee_schedules WHERE version = 2"))
+                await session.execute(text(f"ALTER TABLE fee_schedules ENABLE TRIGGER {trigger}"))
+                await session.commit()
+
+
+class TestChatWithoutAKey:
+    """The app must work with no ANTHROPIC_API_KEY. This is a first-class path."""
+
+    async def test_status_reports_unavailable(self, api: AsyncClient, sessions, seeded) -> None:
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        response = await api.get("/chat/status")
+        assert response.status_code == 200
+        assert response.json()["available"] is False
+        assert "office" in response.json()["message"]
+
+    async def test_classify_routes_to_the_office_instead_of_failing(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+
+        response = await api.post(
+            "/chat/classify",
+            json={
+                "installation_id": str(installation_id),
+                "history": [{"role": "user", "content": "The gate will not open at all."}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["routed_to_office"] is True
+        assert body["classification"] is None
+        assert "The gate will not open at all." in body["summary"]
+
+    async def test_a_fault_can_still_be_reported_and_quoted(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """No key, no dead end: the office quotes it by hand."""
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        reported = await api.post(
+            "/faults",
+            json={"installation_id": str(installation_id), "description": "Gate will not open."},
+        )
+        assert reported.status_code == 201
+        assert reported.json()["classification"] is None
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        quoted = await api.post(f"/faults/{reported.json()['id']}/quote")
+        assert quoted.status_code == 201, quoted.text
+
+
+class TestWarrantyPreview:
+    async def test_the_technician_is_warned_before_adding_a_part(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """The close-job screen reads this to warn *before* the part is logged."""
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        app_fault = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        # Back to triaged is not legal, so preview the still-open path instead:
+        # report a second fault and stop at `start`.
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Again."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        await api.post(f"/faults/{fault_id}/quote")
+        api.cookies.clear()
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        await api.post(f"/faults/{fault_id}/quote/accept")
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        assigned = await api.post(f"/faults/{fault_id}/assign", json={"technician_id": None})
+        technician_id = assigned.json()["assigned_to"]
+        async with sessions() as session:
+            email = await session.scalar(
+                text("SELECT email FROM users WHERE id = :id"), {"id": technician_id}
+            )
+        api.cookies.clear()
+        await sign_in(api, email, sessions)
+        await api.post(f"/faults/{fault_id}/start")
+
+        preview = (await api.get(f"/faults/{fault_id}/warranty-preview")).json()
+        assert preview["available"] is True
+        assert preview["parts_logged"] == 0
+        assert preview["as_things_stand"]["applied"] is True
+        assert preview["if_you_add_a_part"]["applied"] is False
+        assert preview["warning"] is not None
+        assert "will not cover it" in preview["warning"]
+        assert app_fault  # the earlier fault is irrelevant here, just closed cleanly
