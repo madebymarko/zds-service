@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncSession,
@@ -62,3 +63,60 @@ async def session(connection: AsyncConnection) -> AsyncIterator[AsyncSession]:
     )
     async with maker() as s:
         yield s
+
+
+TRANSACTIONAL_TABLES = (
+    "notification_outbox",
+    "invoices",
+    "parts_replaced",
+    "quotes",
+    "fault_transitions",
+    "faults",
+)
+
+
+@pytest_asyncio.fixture
+async def clean_faults(engine) -> AsyncIterator[None]:  # type: ignore[no-untyped-def]
+    """Clear the per-fault tables before and after a test that really commits.
+
+    The seed rows — clients, sites, installations, users, fee schedules — stay,
+    so tests read the same fixtures the running app does.
+    """
+
+    async def _truncate() -> None:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(f"TRUNCATE {', '.join(TRANSACTIONAL_TABLES)} RESTART IDENTITY CASCADE")
+            )
+
+    await _truncate()
+    yield
+    await _truncate()
+
+
+@pytest_asyncio.fixture
+async def sessions(engine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:  # type: ignore[no-untyped-def]
+    """A session factory whose commits land for real. Pair with ``clean_faults``."""
+    yield async_sessionmaker(bind=engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture
+async def seeded(engine) -> AsyncIterator[dict[str, object]]:  # type: ignore[no-untyped-def]
+    """Ids from the seed data, by a name the tests can read."""
+    async with engine.connect() as conn:
+        users = dict(
+            (await conn.execute(text("SELECT email, id FROM users"))).all()  # type: ignore[arg-type]
+        )
+        clients = dict(
+            (await conn.execute(text("SELECT name, id FROM clients"))).all()  # type: ignore[arg-type]
+        )
+        installs = (
+            await conn.execute(
+                text(
+                    "SELECT i.id, i.kind, s.name, s.client_id, i.installed_on "
+                    "FROM installations i JOIN sites s ON s.id = i.site_id "
+                    "ORDER BY s.installed_on DESC, i.kind"
+                )
+            )
+        ).all()
+    yield {"users": users, "clients": clients, "installations": installs}
