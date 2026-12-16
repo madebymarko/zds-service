@@ -1,0 +1,61 @@
+# Local development. Postgres 17, the API and the outbox worker.
+#
+# The API and worker mount the source read-write and reload on change, so this
+# is the whole local stack:  docker compose -f infra/compose/docker-compose.yml up
+name: zds-service
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: zds
+      POSTGRES_PASSWORD: zds
+      POSTGRES_DB: zds
+    ports: ["5432:5432"]
+    volumes: ["zds-pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zds -d zds"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../../api
+      dockerfile: Dockerfile
+    command: >
+      uvicorn zds.main:app --host 0.0.0.0 --port 8000 --reload
+      --loop uvloop --http httptools
+    environment:
+      DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
+      SESSION_SECRET: dev-only-not-a-real-secret
+      EMAIL_DRIVER: console
+      CORS_ORIGINS: http://localhost:5173
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-claude-haiku-5-5}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
+    volumes: ["../../api/src:/app/src:rw"]
+    ports: ["8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  worker:
+    build:
+      context: ../../api
+      dockerfile: Dockerfile
+    command: python -m worker.main
+    environment:
+      DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
+    volumes:
+      - "../../api/src:/app/src:rw"
+      - "../../worker/src:/app/worker-src:rw"
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  zds-pgdata:
