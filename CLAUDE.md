@@ -42,6 +42,10 @@ or not, so a disputed charge can be answered from the record.
 
 - Do not add Redis, Celery or a message broker. The `notification_outbox` table is the queue.
 - Do not change fault state anywhere except `services/transitions.py`.
+- Do not work a fault that was reopened. Reopening creates a **child** fault
+  (`reopened_from`, `parent_call_out_waived`) which carries the work and the waived
+  call-out; the parent moves to `reopened` only to record that it happened and is
+  refused any further transition. One invoice per fault, always.
 - Do not use `BackgroundTasks` for push delivery — it dies with the process.
 - Do not mutate or delete `fee_schedules` rows, or read "current" fees on an invoice. The quote
   pins a version; the invoice reads the pinned version.
@@ -78,9 +82,27 @@ infra/         terraform · compose
 ## Commands
 
 ```bash
+# The whole local stack: Postgres, the API, the outbox worker.
+docker compose -f infra/compose/docker-compose.yml up
+
 cd api
 uv run pytest tests/unit                  # no database needed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src/zds/domain
 DATABASE_URL=... uv run pytest tests/integration
+uv run python -m zds.seed                 # idempotent
+uv run python -m zds.vapid                # a VAPID key pair for Web Push
+
+cd web
+npm run api:types                         # regenerate from a running API
+npm run dev                               # proxies /api to localhost:8000
+npm run typecheck && npm run build
+npm run preview                           # the real service worker, on :4173
 ```
+
+The integration tests TRUNCATE the fault tables, so they wipe anything you reported
+by hand in the dev database. Seed data (clients, sites, users, fees) survives.
+
+Secrets live in a gitignored repo-root `.env`, which compose reads into the API and
+worker. Without `ANTHROPIC_API_KEY` the chatbot is off and faults route to the office;
+without the VAPID keys push is off. Both are supported paths, and both are tested.
