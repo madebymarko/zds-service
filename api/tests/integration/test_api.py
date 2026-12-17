@@ -306,6 +306,42 @@ class TestReopening:
             in (quote.json()["warranty_condition_text"])
         )
 
+    async def test_the_parent_cannot_be_worked_again_after_it_is_reopened(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """The child carries the work. The parent is finished.
+
+        ``LEGAL`` still allows ``reopened -> assigned``, because that is the
+        spec's table. What it must not allow is working the *parent*, which
+        already has an invoice.
+        """
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+        parent_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        await close_and_invoice(sessions, parent_id)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        reopened = await api.post(
+            f"/faults/{parent_id}/reopen",
+            json={"description": "It is doing the same thing again."},
+        )
+        assert reopened.status_code == 201, reopened.text
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        refused = await api.post(f"/faults/{parent_id}/assign", json={})
+        assert refused.status_code == 409, refused.text
+        assert "work that one" in refused.json()["detail"]
+
+    async def test_a_fault_is_invoiced_once(self, api: AsyncClient, sessions, seeded) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+        fault_id = await drive_to_resolved(sessions, installation_id=installation_id, parts=[])
+        await close_and_invoice(sessions, fault_id)
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        second = await api.post(f"/faults/{fault_id}/close")
+        assert second.status_code in (400, 409, 422), second.text
+
 
 class TestPinnedFees:
     async def test_changing_the_fee_does_not_alter_an_existing_quote(

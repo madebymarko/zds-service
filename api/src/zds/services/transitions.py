@@ -123,6 +123,22 @@ async def transition(
         if not is_legal(from_state, to_state):
             raise IllegalTransition(f"a fault cannot move from {from_state} to {to_state}")
 
+        # Step 3b — a fault that was reopened as a *new* fault is finished.
+        #
+        # Reopening creates a child (``reopened_from``) that carries the work
+        # and the waived call-out; the parent moves to ``reopened`` only to
+        # record that it happened. The state table still allows
+        # ``reopened -> assigned/triaged``, so without this the parent could be
+        # worked a second time and would collide on its own invoice.
+        if from_state is State.reopened:
+            child_id = await session.scalar(
+                select(Fault.id).where(Fault.reopened_from == fault.id).limit(1)
+            )
+            if child_id is not None:
+                raise IllegalTransition(
+                    f"fault {fault.id} was reopened as fault {child_id}; work that one"
+                )
+
         # Step 4 — may this actor make it?
         permitted = roles_for(from_state, to_state)
         if actor.role not in permitted:

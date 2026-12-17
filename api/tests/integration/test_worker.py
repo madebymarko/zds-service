@@ -42,9 +42,7 @@ class FakePushService:
         self.fail_with: Exception | None = None
         self.crash_after_send: bool = False
 
-    def send(
-        self, endpoint: Any, body: str, message_id: str, settings: Settings
-    ) -> None:
+    def send(self, endpoint: Any, body: str, message_id: str, settings: Settings) -> None:
         if self.fail_with is not None:
             raise self.fail_with
         self.sent.append(
@@ -214,10 +212,7 @@ class TestRetries:
         row_id = await given_an_outbox_row(sessions, user_id)
         async with sessions() as session:
             await session.execute(
-                text(
-                    "UPDATE notification_outbox SET attempts = :n "
-                    "WHERE id = CAST(:id AS uuid)"
-                ),
+                text("UPDATE notification_outbox SET attempts = :n WHERE id = CAST(:id AS uuid)"),
                 {"n": worker.MAX_ATTEMPTS, "id": row_id},
             )
             await session.commit()

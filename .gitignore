@@ -17,3 +17,4 @@ web/src/api/generated/
 # Local environment
 .env
 *.local
+*.tsbuildinfo

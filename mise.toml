@@ -1,0 +1,4 @@
+# Node for the web client. Python is pinned in api/.python-version and managed
+# by uv.
+[tools]
+node = "22"

@@ -33,11 +33,13 @@ services:
       SECURE_COOKIES: "false"
       EMAIL_DRIVER: console
       CORS_ORIGINS: http://localhost:5173
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      CHAT_MODEL: ${CHAT_MODEL:-claude-haiku-5-5}
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
+    # ANTHROPIC_API_KEY, CHAT_MODEL and the VAPID keys come from the repo-root
+    # .env, which is gitignored. Absent, the app runs without the chatbot and
+    # without push — both are supported paths, not failures.
+    env_file:
+      - path: ../../.env
+        required: false
     volumes: ["../../api/src:/app/src:rw"]
     ports: ["8000:8000"]
     depends_on:
@@ -50,9 +52,10 @@ services:
     command: python -m worker.main
     environment:
       DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
+    env_file:
+      - path: ../../.env
+        required: false
     volumes:
       - "../../api/src:/app/src:rw"
       - "../../worker/src:/worker/src:rw"

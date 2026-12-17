@@ -1,0 +1,162 @@
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { SessionProvider, useSession } from "./session";
+import { Loading } from "./components/bits";
+import { SignIn } from "./routes/SignIn";
+import { ClientFaults } from "./routes/client/Faults";
+import { ReportFault } from "./routes/client/Report";
+import { ClientFault } from "./routes/client/Fault";
+import { Account } from "./routes/client/Account";
+import { OfficeBoard } from "./routes/office/Board";
+import { OfficeFault } from "./routes/office/Fault";
+import { OfficeInvoices } from "./routes/office/Invoices";
+import { TechJobs } from "./routes/tech/Jobs";
+import { TechJob } from "./routes/tech/Job";
+
+/** The three role-gated areas. The server scopes the data; this only routes. */
+function Areas() {
+  const { me, loading, offline, refresh } = useSession();
+  const location = useLocation();
+
+  if (loading) return <Loading what="Signing you in" />;
+  if (offline) return <Offline onRetry={() => void refresh()} />;
+  if (!me) return <SignIn />;
+
+  if (me.role === "office") {
+    return (
+      <>
+        <Shell title="ZDS Office">
+          <Routes>
+            <Route path="/" element={<OfficeBoard />} />
+            <Route path="/faults/:id" element={<OfficeFault />} />
+            <Route path="/invoices" element={<OfficeInvoices />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Shell>
+        <Tabs
+          items={[
+            { to: "/", label: "Board" },
+            { to: "/invoices", label: "Invoices" },
+          ]}
+          at={location.pathname}
+        />
+      </>
+    );
+  }
+
+  if (me.role === "technician") {
+    return (
+      <>
+        <Shell title="ZDS Jobs">
+          <Routes>
+            <Route path="/" element={<TechJobs />} />
+            <Route path="/faults/:id" element={<TechJob />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Shell>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Shell title="ZDS Service">
+        <Routes>
+          <Route path="/" element={<ClientFaults />} />
+          <Route path="/report" element={<ReportFault />} />
+          <Route path="/faults/:id" element={<ClientFault />} />
+          <Route path="/account" element={<Account />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Shell>
+      <Tabs
+        items={[
+          { to: "/", label: "My faults" },
+          { to: "/report", label: "Report" },
+          { to: "/account", label: "Account" },
+        ]}
+        at={location.pathname}
+      />
+    </>
+  );
+}
+
+/** No network. The shell came from the service worker; the data cannot. */
+function Offline({ onRetry }: { onRetry: () => void }) {
+  return (
+    <main>
+      <h2>No connection</h2>
+      <p className="lede">
+        ZDS opened from your phone, but it cannot reach the office right now.
+      </p>
+      <div className="card">
+        <p className="muted" style={{ marginTop: 0 }}>
+          Your faults, quotes and invoices all live on the server, so there is
+          nothing to show until you have signal again. Nothing you have reported
+          is lost.
+        </p>
+        <div className="actions">
+          <button onClick={onRetry}>Try again</button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function Shell({ title, children }: { title: string; children: React.ReactNode }) {
+  const { me, signOut } = useSession();
+  return (
+    <>
+      <header className="bar">
+        <h1>{title}</h1>
+        <button
+          className="who"
+          style={{
+            width: "auto",
+            minHeight: 0,
+            background: "transparent",
+            padding: 0,
+            fontWeight: 400,
+          }}
+          onClick={() => void signOut()}
+        >
+          {me?.name} · Sign out
+        </button>
+      </header>
+      <main>{children}</main>
+    </>
+  );
+}
+
+function Tabs({
+  items,
+  at,
+}: {
+  items: { to: string; label: string }[];
+  at: string;
+}) {
+  return (
+    <nav className="tabs">
+      {items.map((item) => (
+        <NavLink
+          key={item.to}
+          to={item.to}
+          className={
+            item.to === "/" ? (at === "/" ? "on" : "") : at.startsWith(item.to) ? "on" : ""
+          }
+        >
+          {item.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+export function App() {
+  return (
+    <div className="app">
+      <SessionProvider>
+        <Areas />
+      </SessionProvider>
+    </div>
+  );
+}

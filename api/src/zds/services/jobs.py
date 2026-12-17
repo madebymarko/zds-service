@@ -107,6 +107,12 @@ async def close_job(
     if fault.state is not State.resolved:
         raise InvalidRequest(f"a fault in {fault.state} cannot be closed")
 
+    # One invoice per fault. A second close would otherwise fail on the unique
+    # constraint as a 500 rather than as a stated rule.
+    already = await session.scalar(select(Invoice.id).where(Invoice.fault_id == fault.id))
+    if already is not None:
+        raise InvalidRequest("this fault has already been invoiced")
+
     installed_on = await session.scalar(
         select(Installation.installed_on).where(Installation.id == fault.installation_id)
     )
