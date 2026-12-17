@@ -47,6 +47,18 @@ export function Account() {
     setBusy(true);
     setProblem(null);
     try {
+      // Push needs a service worker, and a service worker needs a secure
+      // context. Browsers exempt localhost but not a LAN address over plain
+      // http, which is exactly how this gets opened on a phone during
+      // development. Say that, rather than let the browser's blanket "denied"
+      // be reported back as "you have blocked notifications".
+      if (!window.isSecureContext || !("serviceWorker" in navigator)) {
+        setProblem(
+          "Notifications need a secure connection (https). This page was opened over " +
+            "plain http, so the browser will not allow them here.",
+        );
+        return;
+      }
       if (typeof Notification === "undefined") {
         setProblem("This browser does not support notifications.");
         return;
