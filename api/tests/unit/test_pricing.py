@@ -10,9 +10,9 @@ from zds.domain.warranty import determine
 
 INSTALLED = date(2026, 1, 1)
 
-V1 = FeeSchedule(version=1, effective_from=date(2025, 1, 1), call_out_fee=45000, currency="ZAR")
-V2 = FeeSchedule(version=2, effective_from=date(2026, 6, 1), call_out_fee=55000, currency="ZAR")
-V3 = FeeSchedule(version=3, effective_from=date(2027, 1, 1), call_out_fee=60000, currency="ZAR")
+V1 = FeeSchedule(version=1, effective_from=date(2025, 1, 1), call_out_fee=45000, currency="USD")
+V2 = FeeSchedule(version=2, effective_from=date(2026, 6, 1), call_out_fee=55000, currency="USD")
+V3 = FeeSchedule(version=3, effective_from=date(2027, 1, 1), call_out_fee=60000, currency="USD")
 SCHEDULES = [V1, V2, V3]
 
 
@@ -32,7 +32,7 @@ class TestResolveFeeSchedule:
 
     def test_a_later_version_on_the_same_day_wins(self) -> None:
         same_day = FeeSchedule(
-            version=4, effective_from=date(2027, 1, 1), call_out_fee=65000, currency="ZAR"
+            version=4, effective_from=date(2027, 1, 1), call_out_fee=65000, currency="USD"
         )
         assert resolve_fee_schedule([*SCHEDULES, same_day], date(2027, 1, 1)) == same_day
 
@@ -116,7 +116,7 @@ def test_changing_the_fee_does_not_alter_an_existing_quote() -> None:
     assert pinned == V1
 
     later = FeeSchedule(
-        version=5, effective_from=date(2026, 3, 1), call_out_fee=99000, currency="ZAR"
+        version=5, effective_from=date(2026, 3, 1), call_out_fee=99000, currency="USD"
     )
     assert resolve_fee_schedule([*SCHEDULES, later], date(2026, 4, 1)) == later
 

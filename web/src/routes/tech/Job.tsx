@@ -142,7 +142,7 @@ export function TechJob() {
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Gate motor capacitor"
             />
-            <label htmlFor="cost">Part cost (ZAR)</label>
+            <label htmlFor="cost">Part cost (USD)</label>
             <input
               id="cost"
               inputMode="decimal"

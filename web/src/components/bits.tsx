@@ -22,11 +22,32 @@ export const STATE_WORDS: Record<State, string> = {
  */
 export const CLIENT_WORDS: Record<State, string> = {
   ...STATE_WORDS,
-  quoted: "Awaiting your approval",
+  reported: "Working out the charge",
+  quoted: "Not sent yet — the charge needs your approval",
   accepted: "Approved — technician to be sent",
   assigned: "Technician assigned",
   triaged: "Technician on site",
   closed: "Closed — invoice issued",
+};
+
+/**
+ * The same states again, as things that *happened*, for the client's history
+ * list. A heading says where a fault stands now; a history line says what was
+ * done and by whom. "Not sent yet — the charge needs your approval" is right
+ * at the top of the screen and nonsense as a dated entry below it.
+ */
+export const CLIENT_EVENT_WORDS: Record<State, string> = {
+  ...STATE_WORDS,
+  reported: "You described the fault",
+  quoted: "We worked out the charge",
+  accepted: "You agreed the charge",
+  declined: "You declined the charge",
+  assigned: "Technician assigned",
+  triaged: "Technician arrived",
+  resolved: "Fixed on site",
+  closed: "Closed — invoice issued",
+  reopened: "You reopened it",
+  cancelled: "Cancelled",
 };
 
 export function Pill({ state }: { state: State }) {

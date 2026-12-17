@@ -18,7 +18,9 @@ transaction, with the fault row locked:
 
 Invariant 1 lives in step 3: ``triaged`` is reachable only from ``accepted``,
 ``assigned`` and ``reopened``, so a quote the client never accepted cannot
-become a job. Checked server-side, never in the client.
+become a job. Checked server-side, never in the client. Reporting now ends with
+that acceptance — see :mod:`zds.domain.states` — so a fault short of
+``accepted`` is an unfinished report rather than work waiting to be scheduled.
 """
 
 from __future__ import annotations
@@ -223,7 +225,8 @@ async def _enqueue_notifications(
         State.closed: "invoice.issued",
     }
     office_kinds = {
-        State.reported: "fault.reported",
+        # Not State.reported: nothing transitions *to* it, and reporting itself
+        # deliberately sends the office nothing until the client has accepted.
         State.accepted: "quote.accepted",
         State.declined: "quote.declined",
         State.triaged: "job.started",
@@ -303,7 +306,11 @@ async def report_fault(
             "fault_id": str(fault.id),
             "to_state": str(State.reported),
         }
-        await outbox.enqueue_for_office(session, kind="fault.reported", payload=payload)
+        # No office notification here. Creating the row is the *start* of
+        # reporting; the client has not yet seen the charge, let alone agreed
+        # it, and an abandoned report must not page anyone. The office is told
+        # when the client accepts ("quote.accepted"), which is when there is a
+        # job to schedule. The NOTIFY below is only a live board refresh.
         await outbox.notify(
             session,
             [outbox.OFFICE_CHANNEL, outbox.client_channel(client_id)],

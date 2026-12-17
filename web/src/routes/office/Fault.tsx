@@ -97,8 +97,10 @@ export function OfficeFault() {
 
       {canQuote ? (
         <Card>
-          <h3>Quote the call-out</h3>
+          <h3>Quote the call-out by hand</h3>
           <p className="muted">
+            Reports normally price themselves, so a fault waiting here either failed
+            automatic pricing or was declined by the client.
             The fee schedule version in force today is pinned to this quote, so a later
             fee change will not alter it.
           </p>

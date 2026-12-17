@@ -17,6 +17,7 @@ export type FaultOut = Schemas["FaultOut"];
 export type FaultDetailOut = Schemas["FaultDetailOut"];
 export type InstallationOut = Schemas["InstallationOut"];
 export type QuoteOut = Schemas["QuoteOut"];
+export type ReportedFaultOut = Schemas["ReportedFaultOut"];
 export type InvoiceOut = Schemas["InvoiceOut"];
 export type PartOut = Schemas["PartOut"];
 export type ChatStatusOut = Schemas["ChatStatusOut"];
@@ -83,15 +84,20 @@ export const api = {
     list: (state?: State) =>
       get<FaultOut[]>(`/faults${state ? `?state=${state}` : ""}`),
     get: (id: string) => get<FaultDetailOut>(`/faults/${id}`),
+    /**
+     * Describing the fault is only the first half of reporting it: the reply
+     * carries the quote, and the client has to accept that to finish. See
+     * Invariant 1 in CLAUDE.md.
+     */
     report: (installation_id: string, description: string, classification?: string | null) =>
-      post<FaultOut>("/faults", { installation_id, description, classification }),
+      post<ReportedFaultOut>("/faults", { installation_id, description, classification }),
     installations: () => get<InstallationOut[]>("/faults/installations/mine"),
     assign: (id: string, technician_id: string | null) =>
       post<FaultOut>(`/faults/${id}/assign`, { technician_id }),
     cancel: (id: string, reason?: string) =>
       post<FaultOut>(`/faults/${id}/cancel`, { reason: reason ?? null }),
     reopen: (id: string, description: string) =>
-      post<FaultOut>(`/faults/${id}/reopen`, { description }),
+      post<ReportedFaultOut>(`/faults/${id}/reopen`, { description }),
     technicians: (id: string) =>
       get<{ id: string; name: string; open_jobs: number }[]>(`/faults/${id}/technicians`),
     parts: (id: string) => get<PartOut[]>(`/faults/${id}/parts`),
@@ -153,7 +159,8 @@ export interface WarrantyPreview {
  * Stream the chatbot's reply over SSE.
  *
  * `onUnavailable` is a normal outcome, not an error: with no API key, or when
- * the API is down, the fault goes to the office for manual quoting.
+ * the API is down, the client just types the fault in their own words. The
+ * charge does not depend on the model, so reporting still finishes normally.
  */
 export async function streamChatReply(
   installation_id: string,
@@ -204,8 +211,8 @@ export async function streamChatReply(
 }
 
 /** Money is integer minor units everywhere. Format it only for display. */
-export function money(amount: number, currency = "ZAR"): string {
-  return `${currency} ${(amount / 100).toLocaleString("en-ZA", {
+export function money(amount: number, currency = "USD"): string {
+  return `${currency} ${(amount / 100).toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

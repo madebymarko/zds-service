@@ -42,7 +42,7 @@ class FeeSchedule(Base, TimestampMixin):
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     call_out_fee: Mapped[int] = mapped_column(Integer, nullable=False)
     """Minor units (cents)."""
-    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="ZAR")
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
     )
@@ -67,7 +67,7 @@ class Quote(Base, TimestampMixin):
     )
     fee_schedule_version: Mapped[int] = mapped_column(Integer, nullable=False)
     call_out_fee: Mapped[int] = mapped_column(Integer, nullable=False)
-    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="ZAR")
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
     warranty_condition_text: Mapped[str] = mapped_column(Text, nullable=False)
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -119,7 +119,7 @@ class Invoice(Base, TimestampMixin):
     call_out_amount: Mapped[int] = mapped_column(Integer, nullable=False)
     parts_amount: Mapped[int] = mapped_column(Integer, nullable=False)
     total: Mapped[int] = mapped_column(Integer, nullable=False)
-    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="ZAR")
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
     warranty_applied: Mapped[bool] = mapped_column(Boolean, nullable=False)
     reason_text: Mapped[str] = mapped_column(Text, nullable=False)
     issued_at: Mapped[datetime] = mapped_column(

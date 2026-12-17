@@ -304,9 +304,22 @@ class TestAudit:
                     select(NotificationOutbox.kind).order_by(NotificationOutbox.created_at)
                 )
             ).all()
-        assert "fault.reported" in kinds
         assert "quote.issued" in kinds
         assert all(k is not None for k in kinds)
+
+    async def test_reporting_alone_tells_the_office_nothing(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        """An unfinished report must not page anybody.
+
+        Creating the fault row is the *start* of reporting: the client has not
+        seen the charge yet, let alone agreed it. The office is told when the
+        client accepts, which is when there is a job to schedule.
+        """
+        await a_reported_fault(sessions, seeded)
+        async with sessions() as session:
+            kinds = (await session.scalars(select(NotificationOutbox.kind))).all()
+        assert list(kinds) == [], f"reporting queued a notification: {kinds}"
 
 
 class TestConcurrency:

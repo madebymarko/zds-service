@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
   api,
@@ -9,10 +9,18 @@ import {
   type InvoiceOut,
   type QuoteOut,
 } from "../../api/client";
-import { Card, Loading, Note, Pill, CLIENT_WORDS } from "../../components/bits";
+import {
+  Card,
+  Loading,
+  Note,
+  Pill,
+  CLIENT_EVENT_WORDS,
+  CLIENT_WORDS,
+} from "../../components/bits";
 
 export function ClientFault() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
   const [quote, setQuote] = useState<QuoteOut | null>(null);
   const [invoice, setInvoice] = useState<InvoiceOut | null>(null);
@@ -71,7 +79,16 @@ export function ClientFault() {
 
       {fault.state === "quoted" && quote ? (
         <Card>
-          <h3>Before we send anyone out</h3>
+          {/*
+            A fault sitting at `quoted` is an unfinished report: the client saw
+            the charge during reporting and closed the app without answering.
+            Same decision, same two buttons, said plainly.
+          */}
+          <h3>This report is not filed yet</h3>
+          <p className="muted">
+            We need you to agree the call-out charge first. Nobody is sent out before
+            then.
+          </p>
           <div className="total">
             <span>Call-out charge</span>
             <span className="amount">{money(quote.call_out_fee, quote.currency)}</span>
@@ -85,14 +102,14 @@ export function ClientFault() {
               disabled={busy}
               onClick={() => void act(() => api.quotes.accept(id))}
             >
-              {busy ? <span className="spin" /> : null} I agree — send a technician
+              {busy ? <span className="spin" /> : null} I agree — report this fault
             </button>
             <button
               className="quiet"
               disabled={busy}
               onClick={() => void act(() => api.quotes.decline(id))}
             >
-              Not now
+              {quote.call_out_fee > 0 ? "No, not at that price" : "Not now"}
             </button>
           </div>
         </Card>
@@ -146,7 +163,15 @@ export function ClientFault() {
             <button
               className="quiet"
               disabled={busy || reopening.trim().length < 3}
-              onClick={() => void act(() => api.faults.reopen(id, reopening.trim()))}
+              onClick={() =>
+                void act(async () => {
+                  // Reopening files a *new* fault, and reporting ends with the
+                  // charge — nil here, bar any part — so send the client to the
+                  // child to agree it.
+                  const child = await api.faults.reopen(id, reopening.trim());
+                  navigate(`/faults/${child.id}`);
+                })
+              }
             >
               Reopen this fault
             </button>
@@ -159,7 +184,7 @@ export function ClientFault() {
         <dl className="facts">
           {(fault.transitions ?? []).map((step, index) => (
             <div key={index} style={{ display: "contents" }}>
-              <dt>{CLIENT_WORDS[step.to_state]}</dt>
+              <dt>{CLIENT_EVENT_WORDS[step.to_state]}</dt>
               <dd>{when(step.occurred_at)}</dd>
             </div>
           ))}

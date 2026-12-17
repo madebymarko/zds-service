@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from zds.domain.classification import Classification, InstallationKind
 from zds.domain.states import Role, State
+from zds.schemas.billing import QuoteOut
 from zds.schemas.common import ApiModel
 
 
@@ -59,6 +60,19 @@ class FaultOut(ApiModel):
     created_at: datetime
     resolved_on: datetime | None
     closed_at: datetime | None
+
+
+class ReportedFaultOut(FaultOut):
+    """What the client gets back the moment they describe a fault.
+
+    The quote comes with it, because reporting is not finished until the client
+    has seen the call-out charge and agreed it. ``quote`` is ``None`` only if
+    pricing failed — no fee schedule in force, or an installation with no
+    commissioning date — in which case the fault waits at ``reported`` for the
+    office to price it by hand.
+    """
+
+    quote: QuoteOut | None = None
 
 
 class FaultDetailOut(FaultOut):

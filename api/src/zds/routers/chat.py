@@ -30,9 +30,9 @@ log = logging.getLogger("zds.chat")
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 OFFICE_FALLBACK = (
-    "The assistant is not available right now, so your report goes straight to the ZDS "
-    "office. Describe the problem and someone will come back to you with the call-out "
-    "charge before anyone is sent out."
+    "The assistant is not available right now, so we will skip the usual checks. "
+    "Describe the problem in your own words — you will still see the call-out charge "
+    "before you finish, and nobody is sent out until you have agreed it."
 )
 
 

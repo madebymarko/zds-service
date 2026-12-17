@@ -87,7 +87,11 @@ async def drive_to_resolved(
     installation_id: uuid.UUID,
     parts: list[tuple[str, int]],
 ) -> uuid.UUID:
-    """Report, quote, accept, assign, start, log parts, resolve. Returns the fault id."""
+    """Report (which prices it), accept, assign, start, log parts, resolve.
+
+    Returns the fault id. There is no office quoting step: reporting ends with
+    the charge, so the client accepts the quote that came back with the report.
+    """
     app = create_app()
     settings = make_settings()
     app.dependency_overrides[get_settings] = lambda: settings
@@ -106,14 +110,8 @@ async def drive_to_resolved(
         )
         assert reported.status_code == 201, reported.text
         fault_id = reported.json()["id"]
+        assert reported.json()["quote"] is not None, "reporting must come back priced"
 
-        client.cookies.clear()
-        await sign_in(client, "office@zds.example", sessions)
-        quoted = await client.post(f"/faults/{fault_id}/quote")
-        assert quoted.status_code == 201, quoted.text
-
-        client.cookies.clear()
-        await sign_in(client, "caretaker@bluestone.example", sessions)
         accepted = await client.post(f"/faults/{fault_id}/quote/accept")
         assert accepted.status_code == 200, accepted.text
 
@@ -203,18 +201,18 @@ class TestDispatchGate:
         installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
 
         await sign_in(api, "caretaker@bluestone.example", sessions)
-        fault_id = (
-            await api.post(
-                "/faults",
-                json={"installation_id": str(installation_id), "description": "Gate stuck."},
-            )
-        ).json()["id"]
+        reported = await api.post(
+            "/faults",
+            json={"installation_id": str(installation_id), "description": "Gate stuck."},
+        )
+        fault_id = reported.json()["id"]
+        # Reporting priced it, which is as far as it gets on its own.
+        assert reported.json()["state"] == "quoted"
 
         api.cookies.clear()
         await sign_in(api, "office@zds.example", sessions)
-        await api.post(f"/faults/{fault_id}/quote")
 
-        # The quote has not been accepted, so there is nobody to assign it to.
+        # The client never agreed the charge, so there is nobody to assign it to.
         refused = await api.post(f"/faults/{fault_id}/assign", json={"technician_id": None})
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"] == "IllegalTransition"
@@ -227,6 +225,101 @@ class TestDispatchGate:
 
         await sign_in(api, "caretaker@bluestone.example", sessions)
         refused = await api.post(f"/faults/{fault_id}/close")
+        assert refused.status_code == 403, refused.text
+
+
+class TestReportingEndsWithTheCharge:
+    """Invariant 1, walked through the API the way the client's app walks it."""
+
+    async def test_describing_a_fault_comes_back_priced(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """One request: the fault, the fee, and what the fee depends on."""
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        reported = await api.post(
+            "/faults",
+            json={"installation_id": str(installation_id), "description": "Gate will not close."},
+        )
+        assert reported.status_code == 201, reported.text
+        body = reported.json()
+
+        assert body["state"] == "quoted"
+        quote = body["quote"]
+        assert quote is not None, "the client must be told the charge as part of reporting"
+        assert quote["call_out_fee"] == 45_000
+        assert quote["currency"] == "USD"
+        assert quote["fee_schedule_version"] == 1
+        assert quote["accepted_at"] is None
+        # The condition, not the outcome: nobody knows yet whether a part is needed.
+        assert "30-day workmanship warranty" in quote["warranty_condition_text"]
+
+    async def test_accepting_the_charge_is_what_files_the_report(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        accepted = await api.post(f"/faults/{fault_id}/quote/accept")
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["accepted_at"] is not None
+
+        detail = (await api.get(f"/faults/{fault_id}")).json()
+        assert detail["state"] == "accepted"
+        # The audit trail reads as one flow, not as an errand picked up later.
+        assert [t["to_state"] for t in detail["transitions"]] == [
+            "reported",
+            "quoted",
+            "accepted",
+        ]
+
+    async def test_declining_the_charge_leaves_the_report_unfiled(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        """The client saw the amount and said no. Nothing is dispatchable."""
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        declined = await api.post(f"/faults/{fault_id}/quote/decline", json={"reason": "Too much."})
+        assert declined.status_code == 200, declined.text
+        assert declined.json()["declined_at"] is not None
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        refused = await api.post(f"/faults/{fault_id}/assign", json={"technician_id": None})
+        assert refused.status_code == 409, refused.text
+
+    async def test_the_office_cannot_accept_on_the_clients_behalf(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
+
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        fault_id = (
+            await api.post(
+                "/faults",
+                json={"installation_id": str(installation_id), "description": "Gate stuck."},
+            )
+        ).json()["id"]
+
+        api.cookies.clear()
+        await sign_in(api, "office@zds.example", sessions)
+        refused = await api.post(f"/faults/{fault_id}/quote/accept")
         assert refused.status_code == 403, refused.text
 
 
@@ -296,15 +389,11 @@ class TestReopening:
         assert child["parent_call_out_waived"] is True
         assert child["reopened_from"] == str(parent_id)
 
-        api.cookies.clear()
-        await sign_in(api, "office@zds.example", sessions)
-        quote = await api.post(f"/faults/{child['id']}/quote")
-        assert quote.status_code == 201, quote.text
-        assert quote.json()["call_out_fee"] == 0
-        assert (
-            "No call-out is charged on a reopened fault"
-            in (quote.json()["warranty_condition_text"])
-        )
+        # Reopening is reporting, so the child comes back priced — at nothing.
+        quote = child["quote"]
+        assert quote is not None, "a reopened fault must come back priced"
+        assert quote["call_out_fee"] == 0
+        assert "No call-out is charged on a reopened fault" in quote["warranty_condition_text"]
 
     async def test_the_parent_cannot_be_worked_again_after_it_is_reopened(
         self, api: AsyncClient, sessions, seeded
@@ -350,16 +439,14 @@ class TestPinnedFees:
         installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
 
         await sign_in(api, "caretaker@bluestone.example", sessions)
-        fault_id = (
+        reported = (
             await api.post(
                 "/faults",
                 json={"installation_id": str(installation_id), "description": "Gate stuck."},
             )
-        ).json()["id"]
-
-        api.cookies.clear()
-        await sign_in(api, "office@zds.example", sessions)
-        quote = (await api.post(f"/faults/{fault_id}/quote")).json()
+        ).json()
+        fault_id = reported["id"]
+        quote = reported["quote"]
         assert quote["call_out_fee"] == 45_000
         assert quote["fee_schedule_version"] == 1
 
@@ -368,7 +455,7 @@ class TestPinnedFees:
             await session.execute(
                 text(
                     "INSERT INTO fee_schedules (version, effective_from, call_out_fee, currency) "
-                    "VALUES (2, :today, 99000, 'ZAR')"
+                    "VALUES (2, :today, 99000, 'USD')"
                 ),
                 {"today": date.today()},
             )
@@ -396,7 +483,9 @@ class TestChatWithoutAKey:
         response = await api.get("/chat/status")
         assert response.status_code == 200
         assert response.json()["available"] is False
-        assert "office" in response.json()["message"]
+        # It must say what happens instead, and the promise that still holds:
+        # the client sees the charge and nobody is sent out before they agree.
+        assert "call-out charge" in response.json()["message"]
 
     async def test_classify_routes_to_the_office_instead_of_failing(
         self, api: AsyncClient, sessions, seeded
@@ -420,7 +509,13 @@ class TestChatWithoutAKey:
     async def test_a_fault_can_still_be_reported_and_quoted(
         self, api: AsyncClient, sessions, seeded
     ) -> None:
-        """No key, no dead end: the office quotes it by hand."""
+        """No key, no dead end.
+
+        The assistant classifies; it never prices. The fee comes from the fee
+        schedule, so reporting still ends with the charge and the client can
+        still finish the report unaided. All that is missing is the
+        classification, which the office reads as "quote by hand".
+        """
         installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
 
         await sign_in(api, "caretaker@bluestone.example", sessions)
@@ -430,11 +525,11 @@ class TestChatWithoutAKey:
         )
         assert reported.status_code == 201
         assert reported.json()["classification"] is None
+        assert reported.json()["state"] == "quoted"
+        assert reported.json()["quote"]["call_out_fee"] == 45_000
 
-        api.cookies.clear()
-        await sign_in(api, "office@zds.example", sessions)
-        quoted = await api.post(f"/faults/{reported.json()['id']}/quote")
-        assert quoted.status_code == 201, quoted.text
+        accepted = await api.post(f"/faults/{reported.json()['id']}/quote/accept")
+        assert accepted.status_code == 200, accepted.text
 
 
 class TestWarrantyPreview:
@@ -455,11 +550,6 @@ class TestWarrantyPreview:
             )
         ).json()["id"]
 
-        api.cookies.clear()
-        await sign_in(api, "office@zds.example", sessions)
-        await api.post(f"/faults/{fault_id}/quote")
-        api.cookies.clear()
-        await sign_in(api, "caretaker@bluestone.example", sessions)
         await api.post(f"/faults/{fault_id}/quote/accept")
         api.cookies.clear()
         await sign_in(api, "office@zds.example", sessions)

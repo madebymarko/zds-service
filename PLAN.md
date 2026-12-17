@@ -1,5 +1,17 @@
 # ZDS Service — Build Plan
 
+> **Amendments agreed after this spec was written.** Where the two disagree, these win.
+>
+> 1. **Reporting ends with the charge.** The spec has the office quote a reported fault and
+>    the client accept it as a separate errand. Instead `POST /faults` prices the fault in the
+>    same request and returns the quote with it; the client sees the amount and the warranty
+>    condition as the last step of reporting, and accepting is what files the report. Dispatch
+>    is still gated on that acceptance, unchanged. The office's manual quote route survives for
+>    a declined fault and for one automatic pricing could not price.
+> 2. **Currency is USD**, not ZAR.
+> 3. **Reopening creates a child fault** (§5), and the parent is refused any further transition
+>    despite §4's state table allowing `reopened -> assigned/triaged`. One invoice per fault.
+
 A mobile-first PWA for ZDS. Clients report faults on CCTV, gate, intercom or alarm
 installations, agree the call-out charge before anyone is dispatched, and see the invoice
 once the job is closed. Office schedules and quotes. Technicians work jobs and record

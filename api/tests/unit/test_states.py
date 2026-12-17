@@ -74,6 +74,19 @@ def test_a_quote_that_was_never_accepted_cannot_become_a_job() -> None:
         assert State.accepted in path, f"route to triaged skipping acceptance: {sorted(path)}"
 
 
+def test_invariant_1_only_the_client_finishes_a_report() -> None:
+    """``accepted`` has exactly one way in, and only the client may use it.
+
+    Reporting ends with the charge: the server prices the fault, and the
+    client agreeing that price is what files the report. If another state
+    could reach ``accepted``, or another role could make the move, a report
+    could be filed over the client's head.
+    """
+    ways_in = {src for src, targets in LEGAL.items() if State.accepted in targets}
+    assert ways_in == {State.quoted}, f"accepted is reachable from {ways_in}"
+    assert roles_for(State.quoted, State.accepted) == frozenset({Role.client})
+
+
 def test_cancelled_is_terminal() -> None:
     assert LEGAL[State.cancelled] == frozenset()
 

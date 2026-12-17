@@ -26,7 +26,7 @@ async def test_fee_schedules_accepts_a_new_version(session: AsyncSession) -> Non
     version = await session.scalar(
         text(
             "INSERT INTO fee_schedules (version, effective_from, call_out_fee, currency) "
-            "VALUES (9999, :eff, 55000, 'ZAR') RETURNING version"
+            "VALUES (9999, :eff, 55000, 'USD') RETURNING version"
         ),
         {"eff": date(2030, 1, 1)},
     )

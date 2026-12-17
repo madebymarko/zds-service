@@ -2,8 +2,9 @@
 
 Every variable in the build spec's configuration table lives here. The app must
 start and work with only ``DATABASE_URL`` and ``SESSION_SECRET`` set: no
-Anthropic key means faults route to the office for manual quoting, and no VAPID
-keys mean push delivery is skipped rather than crashing the worker.
+Anthropic key means a fault goes in unclassified — still priced, still
+acceptable by the client — and no VAPID keys mean push delivery is skipped
+rather than crashing the worker.
 """
 
 from __future__ import annotations
@@ -16,7 +17,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Two candidates, nearest last so it wins: the repo-root ``.env`` holds the
+    # shared local secrets, and running ``uv run uvicorn`` from ``api/`` must
+    # still find it. An ``api/.env`` overrides it for a one-off.
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     database_url: str = "postgresql+asyncpg://zds:zds@localhost:5432/zds"
     session_secret: str = "dev-only-not-a-real-secret"
@@ -66,8 +70,9 @@ class Settings(BaseSettings):
     def chat_enabled(self) -> bool:
         """Whether the chatbot can run at all.
 
-        False is a supported, tested path — not a failure. Faults route to the
-        office for manual quoting instead of dead-ending.
+        False is a supported, tested path — not a failure. The fault goes in
+        unclassified, and reporting still ends with the charge: the fee comes
+        from the fee schedule, not from the model.
         """
         return bool(self.anthropic_api_key)
 

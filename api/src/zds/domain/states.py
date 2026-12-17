@@ -1,10 +1,18 @@
 """The fault state machine, expressed as data.
 
-Invariant 1 — nobody is dispatched until the client has agreed the charge — is
-this module's reason to exist. ``triaged`` is the first state in which a
-technician is working the job, and it appears as a target of only three states:
-``accepted``, ``assigned`` and ``reopened``. A quote that was never accepted
-therefore cannot become a job, and no amount of UI can route around it.
+Invariant 1 — a fault is not reported until the client has agreed the call-out
+charge — is this module's reason to exist, and it is two facts in this table.
+
+First, reporting itself ends with the charge: the server quotes the fault in the
+same request that creates it, so a report walks ``reported`` -> ``quoted`` ->
+``accepted`` and the client's acceptance is the last step of reporting, not a
+later errand. A fault left at ``quoted`` is an unfinished report.
+
+Second, dispatch stays structurally impossible before that acceptance.
+``triaged`` is the first state in which a technician is working the job, and it
+appears as a target of only three states: ``accepted``, ``assigned`` and
+``reopened``. A quote that was never accepted cannot become a job, and no amount
+of UI can route around it.
 
 Keep the rules here as tables. Scattering them through ``if`` statements is how
 an invariant quietly stops holding.
@@ -55,8 +63,10 @@ DISPATCHABLE_FROM: frozenset[State] = frozenset({State.accepted, State.assigned,
 
 #: Which role may make which move, as ``(from_state, to_state) -> roles``.
 #:
-#: - A client reports (``reported``->``quoted``), accepts or declines a quote,
-#:   and may reopen a closed fault. A client may **never** close their own fault.
+#: - A client reports: ``reported``->``quoted`` is the server pricing the report
+#:   on the client's behalf, and ``quoted``->``accepted`` is the client agreeing
+#:   it, which is what finishes the report. A client may also decline, and may
+#:   reopen a closed fault. A client may **never** close their own fault.
 #: - The office quotes, assigns, cancels and closes.
 #: - A technician triages and resolves, and only faults assigned to them — the
 #:   assignment check is enforced in the service, which has the row to hand.
