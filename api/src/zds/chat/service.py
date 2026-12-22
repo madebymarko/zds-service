@@ -1,8 +1,8 @@
 """The fault-logging chatbot.
 
 **The app must work without ``ANTHROPIC_API_KEY``.** With no key — or when the
-API is slow, rate limited or down — faults route to the office for manual
-quoting rather than dead-ending. That is both the degraded mode and the circuit
+API is slow, rate limited or down — faults are logged unclassified for the
+admin rather than dead-ending. That is both the degraded mode and the circuit
 breaker, and it is a first-class path with its own tests, not an afterthought.
 
 Conversation length is capped in code, by turns and by characters. This is the

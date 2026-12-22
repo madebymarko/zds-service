@@ -1,9 +1,9 @@
 """The fault-logging chatbot.
 
-Without ``ANTHROPIC_API_KEY`` — or when the API is unreachable — these routes
-report that the assistant is unavailable and the client reports the fault
-directly, for the office to quote by hand. That path is tested; it is not an
-error state.
+Without ``ANTHROPIC_API_KEY``, or when the API is unreachable, these routes
+report that the assistant is unavailable and the client logs the fault
+directly, unclassified, for the admin to classify. The charge notice and the
+assignment are unaffected. That path is tested; it is not an error state.
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 OFFICE_FALLBACK = (
     "The assistant is not available right now, so we will skip the usual checks. "
-    "Describe the problem in your own words — you will still see the call-out charge "
-    "before you finish, and nobody is sent out until you have agreed it."
+    "Describe the problem in your own words. Before you log it you will see what a "
+    "visit may cost."
 )
 
 
@@ -106,10 +106,10 @@ async def classify(
     session: SessionDep,
     settings: SettingsDep,
 ) -> ClassifyOut:
-    """Turn the conversation into a classification the office can quote from.
+    """Turn the conversation into a classification and a summary for the technician.
 
-    If the assistant cannot be reached, the fault is still reportable — it just
-    arrives unclassified and the office quotes it by hand.
+    If the assistant cannot be reached, the fault can still be logged. It just
+    arrives unclassified.
     """
     kind = await _installation_kind(session, body.installation_id, user)
     history = [chat.Turn(role=t.role, content=t.content) for t in body.history]

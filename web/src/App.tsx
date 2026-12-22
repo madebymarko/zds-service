@@ -24,7 +24,7 @@ function Areas() {
   if (me.role === "office") {
     return (
       <>
-        <Shell title="ZDS Office">
+        <Shell title="ZDS Admin">
           <Routes>
             <Route path="/" element={<OfficeBoard />} />
             <Route path="/faults/:id" element={<OfficeFault />} />
@@ -90,7 +90,7 @@ function Offline({ onRetry }: { onRetry: () => void }) {
       </p>
       <div className="card">
         <p className="muted" style={{ marginTop: 0 }}>
-          Your faults, quotes and invoices all live on the server, so there is
+          Your faults and invoices all live on the server, so there is
           nothing to show until you have signal again. Nothing you have reported
           is lost.
         </p>

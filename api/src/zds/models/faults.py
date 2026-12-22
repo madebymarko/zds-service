@@ -55,7 +55,15 @@ class Fault(Base, TimestampMixin):
     )
     """True on a reopened fault: it carries no second call-out fee."""
 
+    charge_notice_text: Mapped[str | None] = mapped_column(Text)
+    """Exactly what the client was shown about the charge before logging (Revision 2,
+    rule 1). Null only on faults reported before Revision 2, which were quoted instead."""
+    charge_notice_shown_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When the technician started work: the default start of the time spent."""
+
     resolved_on: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Pre-Revision-2 history only; ``resolved`` is a retired state."""
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

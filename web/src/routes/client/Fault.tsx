@@ -7,7 +7,6 @@ import {
   when,
   type FaultDetailOut,
   type InvoiceOut,
-  type QuoteOut,
 } from "../../api/client";
 import {
   Card,
@@ -22,7 +21,7 @@ export function ClientFault() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
-  const [quote, setQuote] = useState<QuoteOut | null>(null);
+  const [returnNotice, setReturnNotice] = useState<string | null>(null);
   const [invoice, setInvoice] = useState<InvoiceOut | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -31,10 +30,8 @@ export function ClientFault() {
   const load = useCallback(async () => {
     const detail = await api.faults.get(id);
     setFault(detail);
-    try {
-      setQuote(await api.quotes.get(id));
-    } catch {
-      setQuote(null);
+    if (detail.state === "closed") {
+      setReturnNotice((await api.faults.chargeNotice(true)).text);
     }
     try {
       setInvoice(await api.invoices.forFault(id));
@@ -69,7 +66,7 @@ export function ClientFault() {
         <Pill state={fault.state} />
       </div>
       <p className="lede">
-        {fault.installation?.site_name} · reported {when(fault.created_at)}
+        {fault.installation?.site_name} · logged {when(fault.created_at)}
       </p>
 
       <Card>
@@ -77,54 +74,17 @@ export function ClientFault() {
         <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{fault.description}</p>
       </Card>
 
-      {fault.state === "quoted" && quote ? (
+      {fault.assigned_to_name && ["assigned", "in_progress"].includes(fault.state) ? (
         <Card>
-          {/*
-            A fault sitting at `quoted` is an unfinished report: the client saw
-            the charge during reporting and closed the app without answering.
-            Same decision, same two buttons, said plainly.
-          */}
-          <h3>This report is not filed yet</h3>
-          <p className="muted">
-            We need you to agree the call-out charge first. Nobody is sent out before
-            then.
-          </p>
-          <div className="total">
-            <span>Call-out charge</span>
-            <span className="amount">{money(quote.call_out_fee, quote.currency)}</span>
-          </div>
-          <Note tone="warn" title="What this depends on">
-            {quote.warranty_condition_text}
-          </Note>
-          <div className="actions">
-            <button
-              className="good"
-              disabled={busy}
-              onClick={() => void act(() => api.quotes.accept(id))}
-            >
-              {busy ? <span className="spin" /> : null} I agree — report this fault
-            </button>
-            <button
-              className="quiet"
-              disabled={busy}
-              onClick={() => void act(() => api.quotes.decline(id))}
-            >
-              {quote.call_out_fee > 0 ? "No, not at that price" : "Not now"}
-            </button>
-          </div>
+          <h3>Your technician</h3>
+          <p style={{ margin: 0 }}>{fault.assigned_to_name}</p>
         </Card>
       ) : null}
 
-      {quote && fault.state !== "quoted" ? (
-        <Card>
-          <h3>Agreed charge</h3>
-          <dl className="facts">
-            <dt>Call-out</dt>
-            <dd>{money(quote.call_out_fee, quote.currency)}</dd>
-            <dt>Approved</dt>
-            <dd>{when(quote.accepted_at)}</dd>
-          </dl>
-        </Card>
+      {fault.charge_notice_text && !invoice ? (
+        <Note tone="plain" title="What a visit may cost">
+          {fault.charge_notice_text}
+        </Note>
       ) : null}
 
       {invoice ? (
@@ -150,10 +110,11 @@ export function ClientFault() {
       {fault.state === "closed" ? (
         <Card>
           <h3>Still not right?</h3>
-          <p className="muted">
-            Reopening carries no second call-out charge. Any parts replaced are still
-            charged.
-          </p>
+          {returnNotice ? (
+            <Note tone="warn" title="Before you reopen it">
+              {returnNotice}
+            </Note>
+          ) : null}
           <textarea
             value={reopening}
             onChange={(e) => setReopening(e.target.value)}
@@ -162,18 +123,17 @@ export function ClientFault() {
           <div className="actions">
             <button
               className="quiet"
-              disabled={busy || reopening.trim().length < 3}
+              disabled={busy || reopening.trim().length < 3 || !returnNotice}
               onClick={() =>
                 void act(async () => {
-                  // Reopening files a *new* fault, and reporting ends with the
-                  // charge — nil here, bar any part — so send the client to the
-                  // child to agree it.
-                  const child = await api.faults.reopen(id, reopening.trim());
+                  // Reopening logs a *new* fault, assigned at once, with the
+                  // return-visit notice the client has just been shown.
+                  const child = await api.faults.reopen(id, reopening.trim(), returnNotice!);
                   navigate(`/faults/${child.id}`);
                 })
               }
             >
-              Reopen this fault
+              It is not fixed — reopen it
             </button>
           </div>
         </Card>

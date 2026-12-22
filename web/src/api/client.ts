@@ -16,8 +16,7 @@ export type Me = Schemas["Me"];
 export type FaultOut = Schemas["FaultOut"];
 export type FaultDetailOut = Schemas["FaultDetailOut"];
 export type InstallationOut = Schemas["InstallationOut"];
-export type QuoteOut = Schemas["QuoteOut"];
-export type ReportedFaultOut = Schemas["ReportedFaultOut"];
+export type ChargeNoticeOut = Schemas["ChargeNoticeOut"];
 export type InvoiceOut = Schemas["InvoiceOut"];
 export type PartOut = Schemas["PartOut"];
 export type ChatStatusOut = Schemas["ChatStatusOut"];
@@ -85,29 +84,38 @@ export const api = {
       get<FaultOut[]>(`/faults${state ? `?state=${state}` : ""}`),
     get: (id: string) => get<FaultDetailOut>(`/faults/${id}`),
     /**
-     * Describing the fault is only the first half of reporting it: the reply
-     * carries the quote, and the client has to accept that to finish. See
-     * Invariant 1 in CLAUDE.md.
+     * What the client must be shown before logging a fault (Revision 2, rule 1).
+     * The server builds it from the fee schedule; the chatbot never states it.
      */
-    report: (installation_id: string, description: string, classification?: string | null) =>
-      post<ReportedFaultOut>("/faults", { installation_id, description, classification }),
+    chargeNotice: (repeatVisit = false) =>
+      get<ChargeNoticeOut>(`/faults/charge-notice${repeatVisit ? "?repeat_visit=true" : ""}`),
+    /**
+     * Log the fault, passing back the notice exactly as it was shown. The
+     * server refuses it if the notice has changed since, and otherwise assigns
+     * a technician in the same request.
+     */
+    report: (
+      installation_id: string,
+      description: string,
+      classification: string | null,
+      charge_notice_text: string,
+    ) =>
+      post<FaultOut>("/faults", {
+        installation_id,
+        description,
+        classification,
+        charge_notice_text,
+      }),
     installations: () => get<InstallationOut[]>("/faults/installations/mine"),
-    assign: (id: string, technician_id: string | null) =>
-      post<FaultOut>(`/faults/${id}/assign`, { technician_id }),
+    assign: (id: string, technician_id: string | null, reason?: string) =>
+      post<FaultOut>(`/faults/${id}/assign`, { technician_id, reason: reason ?? null }),
     cancel: (id: string, reason?: string) =>
       post<FaultOut>(`/faults/${id}/cancel`, { reason: reason ?? null }),
-    reopen: (id: string, description: string) =>
-      post<ReportedFaultOut>(`/faults/${id}/reopen`, { description }),
+    reopen: (id: string, description: string, charge_notice_text: string) =>
+      post<FaultOut>(`/faults/${id}/reopen`, { description, charge_notice_text }),
     technicians: (id: string) =>
       get<{ id: string; name: string; open_jobs: number }[]>(`/faults/${id}/technicians`),
     parts: (id: string) => get<PartOut[]>(`/faults/${id}/parts`),
-  },
-  quotes: {
-    issue: (faultId: string) => post<QuoteOut>(`/faults/${faultId}/quote`),
-    get: (faultId: string) => get<QuoteOut>(`/faults/${faultId}/quote`),
-    accept: (faultId: string) => post<QuoteOut>(`/faults/${faultId}/quote/accept`),
-    decline: (faultId: string, reason?: string) =>
-      post<QuoteOut>(`/faults/${faultId}/quote/decline`, { reason: reason ?? null }),
   },
   jobs: {
     mine: () => get<FaultOut[]>("/jobs/mine"),
@@ -118,8 +126,6 @@ export const api = {
       request<{ ok: boolean }>(`/faults/${faultId}/parts/${partId}`, { method: "DELETE" }),
     warrantyPreview: (faultId: string) =>
       get<WarrantyPreview>(`/faults/${faultId}/warranty-preview`),
-    resolve: (faultId: string, reason?: string) =>
-      post<FaultOut>(`/faults/${faultId}/resolve`, { reason: reason ?? null }),
     close: (faultId: string) => post<InvoiceOut>(`/faults/${faultId}/close`),
   },
   invoices: {

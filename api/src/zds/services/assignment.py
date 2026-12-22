@@ -15,7 +15,7 @@ from zds.domain.classification import InstallationKind
 from zds.domain.states import Role, State
 from zds.models import Fault, TechnicianSkill, User
 
-OPEN_STATES = (State.assigned, State.triaged, State.reopened)
+OPEN_STATES = (State.assigned, State.in_progress)
 
 
 async def capable_technicians(

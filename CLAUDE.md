@@ -81,11 +81,11 @@ API Gateway, ALB or NAT Gateway.
 
 ```
 api/src/zds/
-  domain/      states · warranty · pricing · classification   ← pure functions, no I/O
+  domain/      states · notice · pricing · warranty (interim) · classification  ← pure, no I/O
   models/      SQLAlchemy models
   schemas/     Pydantic request/response models
-  services/    transitions (the ONLY place faults change state) · outbox · assignment
-  routers/     auth · faults · quotes · jobs · invoices · chat · events (SSE) · push
+  services/    transitions (the ONLY place faults change state) · outbox · assignment · charges
+  routers/     auth · faults · jobs · invoices · chat · events (SSE) · push
   auth/        OTP issue/verify · session cookie · role deps
   chat/        Anthropic client, troubleshooting knowledge, classification
 worker/        outbox drain loop

@@ -1,12 +1,12 @@
 """The only place a fault changes state.
 
 Nothing else in this codebase may write ``faults.state``. Every transition goes
-through :func:`transition`, which runs these steps in order, inside one
-transaction, with the fault row locked:
+through :func:`transition` (or, for a new fault, :func:`report_fault`), which
+runs these steps in order, inside one transaction, with the fault row locked:
 
 1. Open a transaction.
-2. ``SELECT ... FOR UPDATE`` on the fault row. This is not optional — without it
-   two concurrent requests can both read ``accepted`` and both write ``triaged``.
+2. ``SELECT ... FOR UPDATE`` on the fault row. This is not optional: without it
+   two concurrent requests can both read ``in_progress`` and both close it.
 3. Check the move against ``LEGAL``.
 4. Check the actor's role may make this specific move (and, for the technician's
    moves, that the fault is assigned to them).
@@ -16,11 +16,9 @@ transaction, with the fault row locked:
 8. ``NOTIFY`` on the channels the event belongs to.
 9. Commit.
 
-Invariant 1 lives in step 3: ``triaged`` is reachable only from ``accepted``,
-``assigned`` and ``reopened``, so a quote the client never accepted cannot
-become a job. Checked server-side, never in the client. Reporting now ends with
-that acceptance — see :mod:`zds.domain.states` — so a fault short of
-``accepted`` is an unfinished report rather than work waiting to be scheduled.
+Revision 2: a fault is assigned in the same transaction that logs it, by the
+``system`` actor, so the admin and the technician hear about it together and an
+unassignable fault is announced as such rather than left silent.
 """
 
 from __future__ import annotations
@@ -34,16 +32,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from zds.domain.errors import IllegalTransition, NotFound, NotPermitted
+from zds.domain.errors import IllegalTransition, InvalidRequest, NotFound, NotPermitted
 from zds.domain.states import Role, State, is_legal, requires_assignment, roles_for
-from zds.models import Fault, FaultTransition, Installation, Site
+from zds.models import Fault, FaultTransition, Installation, Site, User
 from zds.services import outbox
 
 SideEffect = Callable[[AsyncSession, Fault], Awaitable[None]]
 """Extra writes a caller needs in the same transaction as the state change.
 
-Issuing the invoice when a job closes, stamping a quote as accepted: these must
-either both happen with the transition or neither, so they run here.
+Issuing the invoice when a job closes must either happen with the transition or
+not at all, so it runs here.
 """
 
 
@@ -51,9 +49,14 @@ either both happen with the transition or neither, so they run here.
 class Actor:
     """Who is making the transition."""
 
-    id: uuid.UUID
+    id: uuid.UUID | None
+    """``None`` only for :data:`SYSTEM`."""
     role: Role
     client_id: uuid.UUID | None = None
+
+
+SYSTEM = Actor(id=None, role=Role.system)
+"""The server acting on its own: assigning a fault as it is logged."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,25 +124,10 @@ async def transition(
 
         from_state = fault.state
 
-        # Step 3 — is the move legal at all?
+        # Step 3 — is the move legal at all? Retired states and a reopened
+        # parent have no way out, so this also refuses to work either.
         if not is_legal(from_state, to_state):
             raise IllegalTransition(f"a fault cannot move from {from_state} to {to_state}")
-
-        # Step 3b — a fault that was reopened as a *new* fault is finished.
-        #
-        # Reopening creates a child (``reopened_from``) that carries the work
-        # and the waived call-out; the parent moves to ``reopened`` only to
-        # record that it happened. The state table still allows
-        # ``reopened -> assigned/triaged``, so without this the parent could be
-        # worked a second time and would collide on its own invoice.
-        if from_state is State.reopened:
-            child_id = await session.scalar(
-                select(Fault.id).where(Fault.reopened_from == fault.id).limit(1)
-            )
-            if child_id is not None:
-                raise IllegalTransition(
-                    f"fault {fault.id} was reopened as fault {child_id}; work that one"
-                )
 
         # Step 4 — may this actor make it?
         permitted = roles_for(from_state, to_state)
@@ -153,52 +141,31 @@ async def transition(
             raise NotFound(f"fault {fault_id} does not exist")
         if requires_assignment(from_state, to_state) and fault.assigned_to != actor.id:
             raise NotPermitted("a technician may only work faults assigned to them")
-
-        # Step 5 — apply.
-        now = datetime.now(UTC)
-        fault.state = to_state
-        if assign_to is not None:
-            fault.assigned_to = assign_to
-        if to_state is State.resolved:
-            fault.resolved_on = now
-        if to_state is State.closed:
-            fault.closed_at = now
-        if to_state is State.reopened:
-            # A reopened fault goes back out for work; who takes it is decided
-            # again, so clear the previous assignment.
-            fault.assigned_to = assign_to
-
-        if side_effect is not None:
-            await side_effect(session, fault)
-
-        # Step 6 — the audit row. Every transition writes one. No exceptions.
-        session.add(
-            FaultTransition(
-                fault_id=fault.id,
-                from_state=from_state,
-                to_state=to_state,
-                actor_id=actor.id,
-                actor_role=actor.role,
-                reason=reason,
-                occurred_at=now,
+        if to_state is State.assigned and assign_to is None:
+            raise InvalidRequest("say which technician to assign")
+        if to_state is State.assigned:
+            if from_state is State.assigned and assign_to == fault.assigned_to:
+                raise InvalidRequest("that technician is already assigned")
+            is_technician = await session.scalar(
+                select(User.id).where(
+                    User.id == assign_to,
+                    User.role == Role.technician,
+                    User.is_active.is_(True),
+                )
             )
+            if is_technician is None:
+                raise InvalidRequest("that is not an active technician")
+
+        # Steps 5 to 8.
+        await _apply(
+            session,
+            fault,
+            to_state=to_state,
+            actor=actor,
+            reason=reason,
+            assign_to=assign_to,
+            side_effect=side_effect,
         )
-
-        # Step 7 — outbox rows, in this same transaction.
-        payload: dict[str, Any] = {
-            "type": "fault.transitioned",
-            "fault_id": str(fault.id),
-            "from_state": str(from_state),
-            "to_state": str(to_state),
-            "occurred_at": now.isoformat(),
-        }
-        await _enqueue_notifications(session, fault, from_state, to_state, payload)
-
-        # Step 8 — live update. Delivered on commit.
-        channels = [outbox.OFFICE_CHANNEL, outbox.client_channel(fault.client_id)]
-        if fault.assigned_to is not None:
-            channels.append(outbox.technician_channel(fault.assigned_to))
-        await outbox.notify(session, channels, payload)
 
         result = TransitionResult(
             fault_id=fault.id,
@@ -210,42 +177,119 @@ async def transition(
     return result
 
 
+async def _apply(
+    session: AsyncSession,
+    fault: Fault,
+    *,
+    to_state: State,
+    actor: Actor,
+    reason: str | None,
+    assign_to: uuid.UUID | None = None,
+    side_effect: SideEffect | None = None,
+) -> None:
+    """Steps 5 to 8, on a fault the caller has locked (or just created) and checked."""
+    from_state = fault.state
+    previous_technician = fault.assigned_to
+
+    # Step 5 — apply.
+    now = datetime.now(UTC)
+    fault.state = to_state
+    if to_state is State.assigned:
+        fault.assigned_to = assign_to
+    if to_state is State.in_progress:
+        fault.started_at = now
+    if to_state is State.closed:
+        fault.closed_at = now
+
+    if side_effect is not None:
+        await side_effect(session, fault)
+
+    # Step 6 — the audit row. Every transition writes one. No exceptions.
+    session.add(
+        FaultTransition(
+            fault_id=fault.id,
+            from_state=from_state,
+            to_state=to_state,
+            actor_id=actor.id,
+            actor_role=actor.role,
+            reason=reason,
+            occurred_at=now,
+        )
+    )
+
+    # Step 7 — outbox rows, in this same transaction.
+    payload: dict[str, Any] = {
+        "type": "fault.transitioned",
+        "fault_id": str(fault.id),
+        "from_state": str(from_state),
+        "to_state": str(to_state),
+        "occurred_at": now.isoformat(),
+    }
+    if fault.assigned_to is not None:
+        payload["technician"] = await session.scalar(
+            select(User.name).where(User.id == fault.assigned_to)
+        )
+    await _enqueue_notifications(session, fault, from_state, to_state, payload, previous_technician)
+
+    # Step 8 — live update. Delivered on commit. A technician who has just been
+    # taken off the job is told too, so their list drops it.
+    channels = [outbox.OFFICE_CHANNEL, outbox.client_channel(fault.client_id)]
+    for technician in {fault.assigned_to, previous_technician} - {None}:
+        assert technician is not None
+        channels.append(outbox.technician_channel(technician))
+    await outbox.notify(session, channels, payload)
+
+
 async def _enqueue_notifications(
     session: AsyncSession,
     fault: Fault,
     from_state: State,
     to_state: State,
     payload: dict[str, Any],
+    previous_technician: uuid.UUID | None,
 ) -> None:
     """Who needs telling, by transition."""
     client_kinds = {
-        State.quoted: "quote.issued",
-        State.assigned: "job.assigned",
-        State.resolved: "fault.resolved",
+        State.assigned: "fault.technician_assigned",
+        State.in_progress: "fault.started",
         State.closed: "invoice.issued",
+        State.cancelled: "fault.cancelled",
     }
     office_kinds = {
-        # Not State.reported: nothing transitions *to* it, and reporting itself
-        # deliberately sends the office nothing until the client has accepted.
-        State.accepted: "quote.accepted",
-        State.declined: "quote.declined",
-        State.triaged: "job.started",
-        State.resolved: "job.resolved",
+        State.in_progress: "job.started",
+        State.closed: "job.closed",
         State.reopened: "fault.reopened",
     }
+    if to_state is State.assigned:
+        office_kinds[State.assigned] = (
+            "fault.reassigned" if from_state is State.assigned else "fault.assigned"
+        )
 
-    if (kind := client_kinds.get(to_state)) is not None:
+    # A reassignment is the admin's business; the client heard when it was first assigned.
+    reassigned = from_state is State.assigned and to_state is State.assigned
+    if (kind := client_kinds.get(to_state)) is not None and not reassigned:
         await outbox.enqueue_for_client(
             session, client_id=fault.client_id, kind=kind, payload=payload
         )
     if (kind := office_kinds.get(to_state)) is not None:
         await outbox.enqueue_for_office(session, kind=kind, payload=payload)
+
     if to_state is State.assigned and fault.assigned_to is not None:
         await outbox.enqueue(
+            session, kind="job.assigned", payload=payload, target_user_id=fault.assigned_to
+        )
+    taken_off = previous_technician is not None and previous_technician != fault.assigned_to
+    if taken_off and to_state in {State.assigned, State.cancelled}:
+        assert previous_technician is not None
+        await outbox.enqueue(
             session,
-            kind="job.assigned",
+            kind="job.unassigned" if to_state is State.assigned else "job.cancelled",
             payload=payload,
-            target_user_id=fault.assigned_to,
+            target_user_id=previous_technician,
+        )
+    elif to_state is State.cancelled and fault.assigned_to is not None:
+        await outbox.enqueue(
+            session, kind="job.cancelled", payload=payload, target_user_id=fault.assigned_to
         )
 
 
@@ -255,29 +299,38 @@ async def report_fault(
     installation_id: uuid.UUID,
     actor: Actor,
     description: str,
+    charge_notice_text: str,
     classification: str | None = None,
     reopened_from: uuid.UUID | None = None,
 ) -> Fault:
-    """Create a fault in ``reported``, with its opening audit row.
+    """Log a fault and assign it, in one transaction.
+
+    The caller has checked ``charge_notice_text`` is the notice the server
+    shows (Revision 2, rule 1). The fault is created at ``reported``; if an
+    active technician has the skill, the system assigns the least-loaded one at
+    once. Either way the admin is told now: "assigned to X", or "unassigned".
 
     A reopened fault carries ``parent_call_out_waived``: no second call-out fee.
     """
+    from zds.services import assignment
+
     await _own_the_transaction(session)
 
     async with session.begin():
         row = await session.execute(
-            select(Installation.id, Site.client_id)
+            select(Installation.id, Installation.kind, Site.client_id)
             .join(Site, Site.id == Installation.site_id)
             .where(Installation.id == installation_id)
         )
         found = row.first()
         if found is None:
             raise NotFound(f"installation {installation_id} does not exist")
-        client_id = found[1]
+        kind, client_id = found[1], found[2]
 
         if actor.role is Role.client and client_id != actor.client_id:
             raise NotFound(f"installation {installation_id} does not exist")
 
+        now = datetime.now(UTC)
         fault = Fault(
             installation_id=installation_id,
             client_id=client_id,
@@ -287,6 +340,8 @@ async def report_fault(
             classification=classification,
             reopened_from=reopened_from,
             parent_call_out_waived=reopened_from is not None,
+            charge_notice_text=charge_notice_text,
+            charge_notice_shown_at=now,
         )
         session.add(fault)
         await session.flush()
@@ -298,22 +353,32 @@ async def report_fault(
                 to_state=State.reported,
                 actor_id=actor.id,
                 actor_role=actor.role,
-                reason="fault reported",
+                reason="fault logged after the charge notice was shown",
+                occurred_at=now,
             )
         )
-        payload: dict[str, Any] = {
-            "type": "fault.reported",
-            "fault_id": str(fault.id),
-            "to_state": str(State.reported),
-        }
-        # No office notification here. Creating the row is the *start* of
-        # reporting; the client has not yet seen the charge, let alone agreed
-        # it, and an abandoned report must not page anyone. The office is told
-        # when the client accepts ("quote.accepted"), which is when there is a
-        # job to schedule. The NOTIFY below is only a live board refresh.
-        await outbox.notify(
-            session,
-            [outbox.OFFICE_CHANNEL, outbox.client_channel(client_id)],
-            payload,
-        )
+
+        technician = await assignment.pick_technician(session, kind)
+        if technician is not None:
+            await _apply(
+                session,
+                fault,
+                to_state=State.assigned,
+                actor=SYSTEM,
+                reason="assigned automatically: capable and least loaded",
+                assign_to=technician,
+            )
+        else:
+            payload: dict[str, Any] = {
+                "type": "fault.reported",
+                "fault_id": str(fault.id),
+                "to_state": str(State.reported),
+                "occurred_at": now.isoformat(),
+            }
+            await outbox.enqueue_for_office(session, kind="fault.unassigned", payload=payload)
+            await outbox.notify(
+                session,
+                [outbox.OFFICE_CHANNEL, outbox.client_channel(client_id)],
+                payload,
+            )
     return fault

@@ -1,9 +1,10 @@
-"""Working a job: logging parts, resolving, and the invoice at close.
+"""Working a job: logging parts, and the invoice the technician closes it with.
 
-Invariant 2 is settled here and nowhere else. The parts the technician logged
-decide whether the workmanship warranty applies, and the reason is written in
-full on the invoice — covered or not — so a disputed charge can be answered from
-the record.
+Interim, until Phase 11 of Revision 2: the invoice is still computed, from the
+standard rate the client's charge notice quoted and the parts logged, with the
+old warranty rule. Phase 11 replaces that with the invoice the technician
+writes. What has already changed is who closes: the technician, from
+``in_progress``, in one step.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from zds.config import Settings
 from zds.domain import pricing, warranty
 from zds.domain.errors import InvalidRequest, NotPermitted
 from zds.domain.states import Role, State
-from zds.models import Fault, Installation, Invoice, PartReplaced, Quote
+from zds.models import Fault, Installation, Invoice, PartReplaced
+from zds.services import charges
 from zds.services.transitions import Actor, transition
 
 
@@ -39,7 +41,7 @@ async def log_part(
         raise NotPermitted("only the technician on the job logs parts")
     if fault.assigned_to != actor.id:
         raise NotPermitted("a technician may only work faults assigned to them")
-    if fault.state is not State.triaged:
+    if fault.state is not State.in_progress:
         raise InvalidRequest(f"parts cannot be logged against a fault in {fault.state}")
     if part_cost < 0:
         raise InvalidRequest("a part cost cannot be negative")
@@ -61,7 +63,7 @@ async def remove_part(
     """Undo a part logged by mistake, while the job is still open."""
     if actor.role is not Role.technician or fault.assigned_to != actor.id:
         raise NotPermitted("a technician may only work faults assigned to them")
-    if fault.state is not State.triaged:
+    if fault.state is not State.in_progress:
         raise InvalidRequest(f"parts cannot be changed on a fault in {fault.state}")
 
     part = await session.scalar(
@@ -82,29 +84,15 @@ async def parts_for(session: AsyncSession, fault_id: uuid.UUID) -> list[PartRepl
     return list(rows)
 
 
-async def resolve(
-    session: AsyncSession, *, fault: Fault, actor: Actor, notes: str | None = None
-) -> None:
-    """The technician is done on site. The office closes and invoices after this."""
-    await transition(
-        session,
-        fault_id=fault.id,
-        to_state=State.resolved,
-        actor=actor,
-        reason=notes or "resolved on site",
-    )
-
-
 async def close_job(
     session: AsyncSession, *, fault: Fault, actor: Actor, settings: Settings
 ) -> Invoice:
-    """Close a resolved fault and issue its invoice.
+    """The technician closes the job, and the invoice is issued with it.
 
-    The warranty is determined now, from the parts logged, against the
-    installation date and the resolution date. The invoice reads the fee
-    schedule version **pinned on the quote**, never the current one.
+    The call-out is the standard rate in force on the day the fault was logged,
+    which is the rate the client's charge notice named.
     """
-    if fault.state is not State.resolved:
+    if fault.state is not State.in_progress:
         raise InvalidRequest(f"a fault in {fault.state} cannot be closed")
 
     # One invoice per fault. A second close would otherwise fail on the unique
@@ -119,7 +107,7 @@ async def close_job(
     if installed_on is None:
         raise InvalidRequest("the fault's installation is missing an installation date")
 
-    resolved_at = fault.resolved_on or datetime.now(UTC)
+    resolved_at = datetime.now(UTC)
     part_costs = [p.part_cost for p in await parts_for(session, fault.id)]
 
     outcome = warranty.determine(
@@ -129,22 +117,19 @@ async def close_job(
         window_days=settings.warranty_window_days,
     )
 
-    quote = await session.scalar(
-        select(Quote)
-        .where(Quote.fault_id == fault.id, Quote.accepted_at.is_not(None))
-        .order_by(Quote.accepted_at.desc())
-        .limit(1)
-    )
-    if quote is None:
+    logged_on = (fault.charge_notice_shown_at or fault.created_at).date()
+    rate = await charges.standard_rate(session, logged_on)
+    if rate is None:
         raise InvalidRequest(
-            "this fault has no accepted quote, so it should never have been worked"
+            f"no fee schedule was in force on {logged_on.isoformat()}, so there is no "
+            "standard call-out to invoice"
         )
 
     totals = pricing.compute_invoice(
-        call_out_fee=quote.call_out_fee,
+        call_out_fee=rate.call_out_fee,
         part_costs=part_costs,
         warranty=outcome,
-        currency=quote.currency,
+        currency=rate.currency,
         call_out_waived=fault.parent_call_out_waived,
     )
 
@@ -172,11 +157,20 @@ async def close_job(
     return invoice
 
 
-async def reopen(session: AsyncSession, *, fault: Fault, actor: Actor, description: str) -> Fault:
-    """Reopen a closed fault.
+async def reopen(
+    session: AsyncSession,
+    *,
+    fault: Fault,
+    actor: Actor,
+    description: str,
+    charge_notice_text: str,
+) -> Fault:
+    """Reopen a closed fault: the client says it is not fixed.
 
-    The reopened fault is a new row linked to its parent, and it carries no
-    second call-out fee. Parts on it are still charged.
+    The reopened fault is a new row linked to its parent, logged and assigned
+    like any other, and it carries no second call-out fee. Parts on it are still
+    charged. The caller has checked ``charge_notice_text`` is the return-visit
+    notice.
     """
     from zds.services.transitions import report_fault
 
@@ -188,6 +182,7 @@ async def reopen(session: AsyncSession, *, fault: Fault, actor: Actor, descripti
         installation_id=fault.installation_id,
         actor=actor,
         description=description,
+        charge_notice_text=charge_notice_text,
         reopened_from=fault.id,
     )
     await transition(
@@ -207,7 +202,7 @@ async def open_job_count(session: AsyncSession, technician_id: uuid.UUID) -> int
             .select_from(Fault)
             .where(
                 Fault.assigned_to == technician_id,
-                Fault.state.in_((State.assigned, State.triaged, State.reopened)),
+                Fault.state.in_((State.assigned, State.in_progress)),
             )
         )
         or 0

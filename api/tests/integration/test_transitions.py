@@ -1,21 +1,30 @@
-"""Phase 3: the transitions service, and Invariant 1 against a real database."""
+"""The transitions service against a real database, under Revision 2's rules.
+
+Seed facts these tests lean on: Farai and Tendai both do gates, and only Tendai
+does intercoms. With equal load the tie goes by name, so Farai gets the first
+gate fault.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from zds.domain.errors import IllegalTransition, NotFound, NotPermitted
+from zds.domain.errors import IllegalTransition, InvalidRequest, NotFound, NotPermitted
 from zds.domain.states import Role, State
 from zds.models import Fault, FaultTransition, NotificationOutbox
 from zds.services.transitions import Actor, report_fault, transition
 
 pytestmark = pytest.mark.usefixtures("clean_faults")
+
+NOTICE = "A call-out fee may be charged, plus the cost of any spare parts installed."
 
 
 def actors(seeded: dict[str, Any]) -> dict[str, Actor]:
@@ -36,150 +45,211 @@ def actors(seeded: dict[str, Any]) -> dict[str, Actor]:
     }
 
 
-def bluestone_installation(seeded: dict[str, Any]) -> uuid.UUID:
+def bluestone_installation(seeded: dict[str, Any], kind: str = "gate") -> uuid.UUID:
     bluestone = seeded["clients"]["Bluestone Estate"]
-    for install_id, _kind, _site, client_id, _installed_on in seeded["installations"]:
-        if client_id == bluestone:
+    for install_id, install_kind, _site, client_id, _installed_on in seeded["installations"]:
+        if client_id == bluestone and install_kind == kind:
             return install_id
-    raise AssertionError("no Bluestone installation in the seed data")
+    raise AssertionError(f"no Bluestone {kind} installation in the seed data")
 
 
-async def a_reported_fault(
-    sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
-) -> uuid.UUID:
+async def a_logged_fault(
+    sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any], kind: str = "gate"
+) -> Fault:
     async with sessions() as session:
-        fault = await report_fault(
+        return await report_fault(
             session,
-            installation_id=bluestone_installation(seeded),
+            installation_id=bluestone_installation(seeded, kind),
             actor=actors(seeded)["caretaker"],
             description="The gate opens but will not close.",
+            charge_notice_text=NOTICE,
         )
-        return fault.id
 
 
-class TestInvariantOne:
-    """Nobody is dispatched until the client has agreed the charge."""
+async def outbox_kinds(
+    sessions: async_sessionmaker[AsyncSession], target: uuid.UUID | None = None
+) -> list[str]:
+    async with sessions() as session:
+        query = select(NotificationOutbox.kind).order_by(NotificationOutbox.created_at)
+        if target is not None:
+            query = query.where(NotificationOutbox.target_user_id == target)
+        return list((await session.scalars(query)).all())
 
-    async def test_dispatch_is_unreachable_from_reported(
-        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
-    ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
+
+@pytest_asyncio.fixture
+async def tendai_off(
+    sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+) -> AsyncIterator[None]:
+    """Nobody active can take an intercom fault. Seed data is restored after."""
+    tendai = seeded["users"]["tendai@zds.example"]
+    async with sessions() as session:
+        await session.execute(
+            text("UPDATE users SET is_active = false WHERE id = :id"), {"id": tendai}
+        )
+        await session.commit()
+    try:
+        yield
+    finally:
         async with sessions() as session:
-            with pytest.raises(IllegalTransition):
-                await transition(
-                    session,
-                    fault_id=fault_id,
-                    to_state=State.triaged,
-                    actor=actors(seeded)["tendai"],
-                )
-
-    async def test_dispatch_is_unreachable_from_quoted(
-        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
-    ) -> None:
-        """A quote the client has not accepted cannot become a job."""
-        fault_id = await a_reported_fault(sessions, seeded)
-        async with sessions() as session:
-            await transition(
-                session, fault_id=fault_id, to_state=State.quoted, actor=actors(seeded)["office"]
+            await session.execute(
+                text("UPDATE users SET is_active = true WHERE id = :id"), {"id": tendai}
             )
-        async with sessions() as session:
-            with pytest.raises(IllegalTransition):
-                await transition(
-                    session,
-                    fault_id=fault_id,
-                    to_state=State.triaged,
-                    actor=actors(seeded)["tendai"],
-                )
-        async with sessions() as session:
-            state = await session.scalar(select(Fault.state).where(Fault.id == fault_id))
-            assert state == State.quoted
+            await session.commit()
 
-    async def test_dispatch_is_unreachable_from_declined(
+
+class TestLoggingAssigns:
+    """A logged fault is assigned in the same transaction, and the admin hears of it."""
+
+    async def test_the_least_loaded_capable_technician_gets_it(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
-        async with sessions() as session:
-            await transition(session, fault_id=fault_id, to_state=State.quoted, actor=who["office"])
-        async with sessions() as session:
-            await transition(
-                session, fault_id=fault_id, to_state=State.declined, actor=who["caretaker"]
-            )
-        async with sessions() as session:
-            with pytest.raises(IllegalTransition):
-                await transition(
-                    session, fault_id=fault_id, to_state=State.triaged, actor=who["tendai"]
-                )
+        first = await a_logged_fault(sessions, seeded)
+        second = await a_logged_fault(sessions, seeded)
 
-    async def test_dispatch_works_once_the_client_accepts(
+        assert first.state is State.assigned
+        assert first.assigned_to == who["farai"].id, "tie on load goes by name"
+        assert second.assigned_to == who["tendai"].id, "Farai now has one open job"
+        assert first.charge_notice_text == NOTICE
+        assert first.charge_notice_shown_at is not None
+
+    async def test_only_a_capable_technician_is_chosen(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
+        fault = await a_logged_fault(sessions, seeded, kind="intercom")
+        assert fault.assigned_to == actors(seeded)["tendai"].id
+
+    async def test_the_audit_names_the_system_as_the_assigner(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        fault = await a_logged_fault(sessions, seeded)
+        async with sessions() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        FaultTransition.from_state,
+                        FaultTransition.to_state,
+                        FaultTransition.actor_role,
+                        FaultTransition.actor_id,
+                    )
+                    .where(FaultTransition.fault_id == fault.id)
+                    .order_by(FaultTransition.occurred_at, FaultTransition.from_state.nullsfirst())
+                )
+            ).all()
+        assert [(r[0], r[1], r[2]) for r in rows] == [
+            (None, State.reported, Role.client),
+            (State.reported, State.assigned, Role.system),
+        ]
+        assert rows[1][3] is None, "the system is not a user"
+
+    async def test_admin_and_technician_and_client_are_notified_together(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
         who = actors(seeded)
+        await a_logged_fault(sessions, seeded)
+        assert await outbox_kinds(sessions, who["office"].id) == ["fault.assigned"]
+        assert await outbox_kinds(sessions, who["farai"].id) == ["job.assigned"]
+        assert await outbox_kinds(sessions, who["caretaker"].id) == ["fault.technician_assigned"]
+
+    @pytest.mark.usefixtures("tendai_off")
+    async def test_with_nobody_capable_it_waits_and_the_admin_is_told(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        fault = await a_logged_fault(sessions, seeded, kind="intercom")
+        assert fault.state is State.reported
+        assert fault.assigned_to is None
+        assert await outbox_kinds(sessions) == ["fault.unassigned"]
+
+
+class TestOverride:
+    async def test_the_admin_reassigns_and_both_technicians_hear(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
+        assert fault.assigned_to == who["farai"].id
+
         async with sessions() as session:
-            await transition(session, fault_id=fault_id, to_state=State.quoted, actor=who["office"])
-        async with sessions() as session:
-            await transition(
-                session, fault_id=fault_id, to_state=State.accepted, actor=who["caretaker"]
-            )
-        async with sessions() as session:
-            await transition(
+            result = await transition(
                 session,
-                fault_id=fault_id,
+                fault_id=fault.id,
                 to_state=State.assigned,
                 actor=who["office"],
                 assign_to=who["tendai"].id,
+                reason="Tendai is already on site",
             )
+        assert result.assigned_to == who["tendai"].id
+
+        assert await outbox_kinds(sessions, who["farai"].id) == ["job.assigned", "job.unassigned"]
+        assert await outbox_kinds(sessions, who["tendai"].id) == ["job.assigned"]
+        assert "fault.reassigned" in await outbox_kinds(sessions, who["office"].id)
+        # The client heard once, when it was first assigned.
+        assert await outbox_kinds(sessions, who["caretaker"].id) == ["fault.technician_assigned"]
+
         async with sessions() as session:
-            result = await transition(
-                session, fault_id=fault_id, to_state=State.triaged, actor=who["tendai"]
+            reason = await session.scalar(
+                select(FaultTransition.reason).where(
+                    FaultTransition.fault_id == fault.id,
+                    FaultTransition.from_state == State.assigned,
+                    FaultTransition.to_state == State.assigned,
+                )
             )
-        assert result.to_state == State.triaged
+        assert reason == "Tendai is already on site"
 
-
-class TestRolePermissions:
-    async def test_a_client_cannot_close_their_own_fault(
+    async def test_reassigning_to_the_same_technician_is_refused(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
-        for to_state, actor in [
-            (State.quoted, who["office"]),
-            (State.accepted, who["caretaker"]),
-            (State.assigned, who["office"]),
-            (State.triaged, who["tendai"]),
-            (State.resolved, who["tendai"]),
-        ]:
-            async with sessions() as session:
+        fault = await a_logged_fault(sessions, seeded)
+        async with sessions() as session:
+            with pytest.raises(InvalidRequest, match="already assigned"):
                 await transition(
                     session,
-                    fault_id=fault_id,
-                    to_state=to_state,
-                    actor=actor,
-                    assign_to=who["tendai"].id if to_state is State.assigned else None,
+                    fault_id=fault.id,
+                    to_state=State.assigned,
+                    actor=who["office"],
+                    assign_to=who["farai"].id,
                 )
+
+    async def test_only_an_active_technician_can_be_assigned(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
+        async with sessions() as session:
+            with pytest.raises(InvalidRequest, match="not an active technician"):
+                await transition(
+                    session,
+                    fault_id=fault.id,
+                    to_state=State.assigned,
+                    actor=who["office"],
+                    assign_to=who["caretaker"].id,
+                )
+
+    async def test_a_technician_cannot_reassign(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
             with pytest.raises(NotPermitted):
                 await transition(
-                    session, fault_id=fault_id, to_state=State.closed, actor=who["caretaker"]
+                    session,
+                    fault_id=fault.id,
+                    to_state=State.assigned,
+                    actor=who["farai"],
+                    assign_to=who["tendai"].id,
                 )
-        async with sessions() as session:
-            await transition(session, fault_id=fault_id, to_state=State.closed, actor=who["office"])
-            state = await session.scalar(select(Fault.state).where(Fault.id == fault_id))
-        assert state == State.closed
 
-    async def test_a_technician_cannot_work_a_fault_assigned_to_someone_else(
+    async def test_the_old_technician_can_no_longer_start_it(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
-        for to_state, actor in [(State.quoted, who["office"]), (State.accepted, who["caretaker"])]:
-            async with sessions() as session:
-                await transition(session, fault_id=fault_id, to_state=to_state, actor=actor)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
             await transition(
                 session,
-                fault_id=fault_id,
+                fault_id=fault.id,
                 to_state=State.assigned,
                 actor=who["office"],
                 assign_to=who["tendai"].id,
@@ -187,35 +257,58 @@ class TestRolePermissions:
         async with sessions() as session:
             with pytest.raises(NotPermitted, match="assigned to them"):
                 await transition(
-                    session, fault_id=fault_id, to_state=State.triaged, actor=who["farai"]
+                    session, fault_id=fault.id, to_state=State.in_progress, actor=who["farai"]
                 )
 
-    async def test_the_office_cannot_triage(
+
+class TestRolePermissions:
+    async def test_a_technician_cannot_work_a_fault_assigned_to_someone_else(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
-        who = actors(seeded)
-        for to_state, actor in [(State.quoted, who["office"]), (State.accepted, who["caretaker"])]:
-            async with sessions() as session:
-                await transition(session, fault_id=fault_id, to_state=to_state, actor=actor)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
-            with pytest.raises(NotPermitted):
+            with pytest.raises(NotPermitted, match="assigned to them"):
                 await transition(
-                    session, fault_id=fault_id, to_state=State.triaged, actor=who["office"]
+                    session,
+                    fault_id=fault.id,
+                    to_state=State.in_progress,
+                    actor=actors(seeded)["tendai"],
                 )
+
+    async def test_a_client_cannot_close_their_own_fault(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
+        async with sessions() as session:
+            await transition(
+                session, fault_id=fault.id, to_state=State.in_progress, actor=who["farai"]
+            )
+        for actor in (who["caretaker"], who["office"]):
+            async with sessions() as session:
+                with pytest.raises(NotPermitted):
+                    await transition(session, fault_id=fault.id, to_state=State.closed, actor=actor)
+        async with sessions() as session:
+            await transition(session, fault_id=fault.id, to_state=State.closed, actor=who["farai"])
+            state = await session.scalar(select(Fault.state).where(Fault.id == fault.id))
+        assert state == State.closed
 
     async def test_another_clients_fault_is_not_found(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
         """Not 403, and not someone else's data."""
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
-            await transition(session, fault_id=fault_id, to_state=State.quoted, actor=who["office"])
+            await transition(
+                session, fault_id=fault.id, to_state=State.in_progress, actor=who["farai"]
+            )
+        async with sessions() as session:
+            await transition(session, fault_id=fault.id, to_state=State.closed, actor=who["farai"])
         async with sessions() as session:
             with pytest.raises(NotFound):
                 await transition(
-                    session, fault_id=fault_id, to_state=State.accepted, actor=who["acme"]
+                    session, fault_id=fault.id, to_state=State.reopened, actor=who["acme"]
                 )
 
     async def test_an_unknown_fault_id_is_not_found(
@@ -226,128 +319,113 @@ class TestRolePermissions:
                 await transition(
                     session,
                     fault_id=uuid.uuid4(),
-                    to_state=State.quoted,
+                    to_state=State.cancelled,
                     actor=actors(seeded)["office"],
                 )
+
+    @pytest.mark.parametrize("retired", ["quoted", "accepted", "declined", "resolved"])
+    async def test_no_fault_can_enter_a_retired_state(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        seeded: dict[str, Any],
+        retired: str,
+    ) -> None:
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
+        for actor in who.values():
+            async with sessions() as session:
+                with pytest.raises((IllegalTransition, NotPermitted)):
+                    await transition(
+                        session, fault_id=fault.id, to_state=State(retired), actor=actor
+                    )
 
 
 class TestAudit:
     async def test_every_transition_writes_exactly_one_row(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
-        for to_state, actor in [
-            (State.quoted, who["office"]),
-            (State.accepted, who["caretaker"]),
-            (State.triaged, who["tendai"]),
-        ]:
+        fault = await a_logged_fault(sessions, seeded)
+        for to_state in (State.in_progress, State.closed):
             async with sessions() as session:
-                if to_state is State.triaged:
-                    # accepted -> triaged needs the fault assigned to the actor
-                    await session.execute(
-                        text("UPDATE faults SET assigned_to = :t WHERE id = :f"),
-                        {"t": who["tendai"].id, "f": fault_id},
-                    )
-                    await session.commit()
-                await transition(session, fault_id=fault_id, to_state=to_state, actor=actor)
+                await transition(session, fault_id=fault.id, to_state=to_state, actor=who["farai"])
 
         async with sessions() as session:
             rows = (
                 await session.execute(
                     select(FaultTransition.from_state, FaultTransition.to_state)
-                    .where(FaultTransition.fault_id == fault_id)
-                    .order_by(FaultTransition.occurred_at)
+                    .where(FaultTransition.fault_id == fault.id)
+                    .order_by(FaultTransition.occurred_at, FaultTransition.from_state.nullsfirst())
                 )
             ).all()
         assert rows == [
             (None, State.reported),
-            (State.reported, State.quoted),
-            (State.quoted, State.accepted),
-            (State.accepted, State.triaged),
+            (State.reported, State.assigned),
+            (State.assigned, State.in_progress),
+            (State.in_progress, State.closed),
         ]
 
     async def test_a_rejected_transition_writes_nothing(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
             with pytest.raises(IllegalTransition):
                 await transition(
                     session,
-                    fault_id=fault_id,
-                    to_state=State.resolved,
-                    actor=actors(seeded)["tendai"],
+                    fault_id=fault.id,
+                    to_state=State.closed,
+                    actor=actors(seeded)["farai"],
                 )
         async with sessions() as session:
             count = await session.scalar(
                 select(func.count())
                 .select_from(FaultTransition)
-                .where(FaultTransition.fault_id == fault_id)
+                .where(FaultTransition.fault_id == fault.id)
             )
-            state = await session.scalar(select(Fault.state).where(Fault.id == fault_id))
-        assert count == 1, "only the reporting row should exist"
-        assert state == State.reported
+            state = await session.scalar(select(Fault.state).where(Fault.id == fault.id))
+        assert count == 2, "only the logging and assignment rows should exist"
+        assert state == State.assigned
 
-    async def test_outbox_rows_land_with_the_transition(
+    async def test_starting_stamps_the_time_and_tells_client_and_admin(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        """Written in the same transaction as the state change, not sent from the handler."""
-        fault_id = await a_reported_fault(sessions, seeded)
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
             await transition(
-                session, fault_id=fault_id, to_state=State.quoted, actor=actors(seeded)["office"]
+                session, fault_id=fault.id, to_state=State.in_progress, actor=who["farai"]
             )
-        async with sessions() as session:
-            kinds = (
-                await session.scalars(
-                    select(NotificationOutbox.kind).order_by(NotificationOutbox.created_at)
-                )
-            ).all()
-        assert "quote.issued" in kinds
-        assert all(k is not None for k in kinds)
+            started_at = await session.scalar(select(Fault.started_at).where(Fault.id == fault.id))
+        assert started_at is not None
+        assert "fault.started" in await outbox_kinds(sessions, who["caretaker"].id)
+        assert "job.started" in await outbox_kinds(sessions, who["office"].id)
 
-    async def test_reporting_alone_tells_the_office_nothing(
+    async def test_cancelling_tells_the_client_and_the_technician(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        """An unfinished report must not page anybody.
-
-        Creating the fault row is the *start* of reporting: the client has not
-        seen the charge yet, let alone agreed it. The office is told when the
-        client accepts, which is when there is a job to schedule.
-        """
-        await a_reported_fault(sessions, seeded)
+        who = actors(seeded)
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
-            kinds = (await session.scalars(select(NotificationOutbox.kind))).all()
-        assert list(kinds) == [], f"reporting queued a notification: {kinds}"
+            await transition(
+                session, fault_id=fault.id, to_state=State.cancelled, actor=who["office"]
+            )
+        assert "fault.cancelled" in await outbox_kinds(sessions, who["caretaker"].id)
+        assert "job.cancelled" in await outbox_kinds(sessions, who["farai"].id)
 
 
 class TestConcurrency:
-    async def test_two_concurrent_transitions_produce_one_state_change(
-        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
-    ) -> None:
-        """Without the row lock, both would read ``accepted`` and both write ``triaged``."""
-        fault_id = await a_reported_fault(sessions, seeded)
-        who = actors(seeded)
-        async with sessions() as session:
-            await transition(session, fault_id=fault_id, to_state=State.quoted, actor=who["office"])
-        async with sessions() as session:
-            await transition(
-                session, fault_id=fault_id, to_state=State.accepted, actor=who["caretaker"]
-            )
-        async with sessions() as session:
-            await transition(
-                session,
-                fault_id=fault_id,
-                to_state=State.assigned,
-                actor=who["office"],
-                assign_to=who["tendai"].id,
-            )
-
-        # Hold each transaction open after it has read the fault, so the two
-        # genuinely overlap. Scheduling alone does not guarantee that: without
-        # this pause one coroutine runs to commit before the other reads, and
-        # the test would pass even with the row lock removed.
+    async def _attempts(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        fault_id: uuid.UUID,
+        actor: Actor,
+        to_state: State,
+        n: int,
+    ) -> list[str]:
+        # Hold each transaction open after it has read the fault, so the attempts
+        # genuinely overlap. Without this pause one coroutine runs to commit
+        # before the other reads, and the test would pass with the lock removed.
         async def pause(_session: AsyncSession, _fault: Fault) -> None:
             await asyncio.sleep(0.05)
 
@@ -357,80 +435,50 @@ class TestConcurrency:
                     await transition(
                         session,
                         fault_id=fault_id,
-                        to_state=State.triaged,
-                        actor=who["tendai"],
+                        to_state=to_state,
+                        actor=actor,
                         side_effect=pause,
                     )
                 except IllegalTransition:
                     return "rejected"
                 return "applied"
 
-        outcomes = await asyncio.gather(attempt(), attempt())
+        return list(await asyncio.gather(*(attempt() for _ in range(n))))
 
-        assert sorted(outcomes) == ["applied", "rejected"], (
-            f"expected exactly one to win, got {outcomes}"
+    async def _audit_rows(
+        self, sessions: async_sessionmaker[AsyncSession], fault_id: uuid.UUID, to_state: State
+    ) -> int:
+        async with sessions() as session:
+            return (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(FaultTransition)
+                    .where(
+                        FaultTransition.fault_id == fault_id, FaultTransition.to_state == to_state
+                    )
+                )
+                or 0
+            )
+
+    async def test_two_concurrent_starts_produce_one_state_change(
+        self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
+    ) -> None:
+        fault = await a_logged_fault(sessions, seeded)
+        outcomes = await self._attempts(
+            sessions, fault.id, actors(seeded)["farai"], State.in_progress, 2
         )
+        assert sorted(outcomes) == ["applied", "rejected"], outcomes
+        assert await self._audit_rows(sessions, fault.id, State.in_progress) == 1
 
-        async with sessions() as session:
-            state = await session.scalar(select(Fault.state).where(Fault.id == fault_id))
-            audit_rows = await session.scalar(
-                select(func.count())
-                .select_from(FaultTransition)
-                .where(
-                    FaultTransition.fault_id == fault_id,
-                    FaultTransition.to_state == State.triaged,
-                )
-            )
-        assert state == State.triaged
-        assert audit_rows == 1, "exactly one audit row for the one state change"
-
-    async def test_five_concurrent_attempts_still_produce_one_state_change(
+    async def test_five_concurrent_closes_produce_one_state_change(
         self, sessions: async_sessionmaker[AsyncSession], seeded: dict[str, Any]
     ) -> None:
-        fault_id = await a_reported_fault(sessions, seeded)
         who = actors(seeded)
-        for to_state, actor, assign in [
-            (State.quoted, who["office"], None),
-            (State.accepted, who["caretaker"], None),
-            (State.assigned, who["office"], who["tendai"].id),
-        ]:
-            async with sessions() as session:
-                await transition(
-                    session,
-                    fault_id=fault_id,
-                    to_state=to_state,
-                    actor=actor,
-                    assign_to=assign,
-                )
-
-        async def pause(_session: AsyncSession, _fault: Fault) -> None:
-            await asyncio.sleep(0.05)
-
-        async def attempt() -> str:
-            async with sessions() as session:
-                try:
-                    await transition(
-                        session,
-                        fault_id=fault_id,
-                        to_state=State.triaged,
-                        actor=who["tendai"],
-                        side_effect=pause,
-                    )
-                except IllegalTransition:
-                    return "rejected"
-                return "applied"
-
-        outcomes = await asyncio.gather(*(attempt() for _ in range(5)))
-        assert outcomes.count("applied") == 1, outcomes
-        assert outcomes.count("rejected") == 4, outcomes
-
+        fault = await a_logged_fault(sessions, seeded)
         async with sessions() as session:
-            audit_rows = await session.scalar(
-                select(func.count())
-                .select_from(FaultTransition)
-                .where(
-                    FaultTransition.fault_id == fault_id,
-                    FaultTransition.to_state == State.triaged,
-                )
+            await transition(
+                session, fault_id=fault.id, to_state=State.in_progress, actor=who["farai"]
             )
-        assert audit_rows == 1
+        outcomes = await self._attempts(sessions, fault.id, who["farai"], State.closed, 5)
+        assert outcomes.count("applied") == 1, outcomes
+        assert await self._audit_rows(sessions, fault.id, State.closed) == 1

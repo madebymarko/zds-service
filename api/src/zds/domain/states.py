@@ -1,21 +1,27 @@
 """The fault state machine, expressed as data.
 
-Invariant 1 — a fault is not reported until the client has agreed the call-out
-charge — is this module's reason to exist, and it is two facts in this table.
+Revision 2 of the plan (2026-12-22) replaced the quote-and-accept gate with the
+owner's workflow: a fault is logged once the client has been shown the charge
+notice, assigned to a technician in the same transaction, worked, and closed by
+that technician with a report and the invoice they wrote.
 
-First, reporting itself ends with the charge: the server quotes the fault in the
-same request that creates it, so a report walks ``reported`` -> ``quoted`` ->
-``accepted`` and the client's acceptance is the last step of reporting, not a
-later errand. A fault left at ``quoted`` is an unfinished report.
+    reported    -> assigned, cancelled
+    assigned    -> assigned (the admin's override), in_progress, cancelled
+    in_progress -> closed, cancelled
+    closed      -> reopened
+    reopened    -> nothing; the child fault carries the work
+    cancelled   -> nothing
 
-Second, dispatch stays structurally impossible before that acceptance.
-``triaged`` is the first state in which a technician is working the job, and it
-appears as a target of only three states: ``accepted``, ``assigned`` and
-``reopened``. A quote that was never accepted cannot become a job, and no amount
-of UI can route around it.
+``reported`` is a fault nobody could be assigned to: no active technician had
+the skill. The admin assigns it by hand.
+
+``quoted``, ``accepted``, ``declined`` and ``resolved`` are **retired**. They
+stay in the enum because ``fault_transitions`` rows from before Revision 2 name
+them and must still read back, but no state reaches them and none leaves them.
+The migration moved every live fault out of them.
 
 Keep the rules here as tables. Scattering them through ``if`` statements is how
-an invariant quietly stops holding.
+a rule quietly stops holding.
 """
 
 from __future__ import annotations
@@ -25,80 +31,75 @@ from enum import StrEnum
 
 class State(StrEnum):
     reported = "reported"
-    quoted = "quoted"
-    accepted = "accepted"
-    declined = "declined"
     assigned = "assigned"
-    triaged = "triaged"
-    resolved = "resolved"
+    in_progress = "in_progress"
     closed = "closed"
     reopened = "reopened"
     cancelled = "cancelled"
+    # Retired by Revision 2. Kept only so history reads back.
+    quoted = "quoted"
+    accepted = "accepted"
+    declined = "declined"
+    resolved = "resolved"
+
+
+#: States no fault may be in any more. Unreachable, and with no way out.
+RETIRED: frozenset[State] = frozenset(
+    {State.quoted, State.accepted, State.declined, State.resolved}
+)
 
 
 class Role(StrEnum):
     client = "client"
     office = "office"
+    """The admin. The UI calls this role "Admin"; the stored value predates that."""
     technician = "technician"
+    system = "system"
+    """The server acting on its own: auto-assignment on logging a fault, and the
+    Revision 2 migration. Never a user's role (a check constraint forbids it)."""
 
 
 #: The only legal moves. Every transition is checked against this table inside
 #: ``zds.services.transitions``, with the fault row locked.
 LEGAL: dict[State, frozenset[State]] = {
-    State.reported: frozenset({State.quoted, State.cancelled}),
-    State.quoted: frozenset({State.accepted, State.declined, State.cancelled}),
-    State.accepted: frozenset({State.assigned, State.triaged, State.cancelled}),
-    State.declined: frozenset({State.quoted, State.cancelled}),
-    State.assigned: frozenset({State.triaged, State.cancelled}),
-    State.triaged: frozenset({State.resolved, State.cancelled}),
-    State.resolved: frozenset({State.closed}),
+    State.reported: frozenset({State.assigned, State.cancelled}),
+    State.assigned: frozenset({State.assigned, State.in_progress, State.cancelled}),
+    State.in_progress: frozenset({State.closed, State.cancelled}),
     State.closed: frozenset({State.reopened}),
-    State.reopened: frozenset({State.triaged, State.assigned, State.cancelled}),
+    State.reopened: frozenset(),
     State.cancelled: frozenset(),
+    State.quoted: frozenset(),
+    State.accepted: frozenset(),
+    State.declined: frozenset(),
+    State.resolved: frozenset(),
 }
 
-#: States from which a technician may begin work. Named so that the invariant is
-#: greppable and testable rather than implied by the table above.
-DISPATCHABLE_FROM: frozenset[State] = frozenset({State.accepted, State.assigned, State.reopened})
+#: States a fault is open in: on someone's list, counted as their load.
+OPEN: frozenset[State] = frozenset({State.reported, State.assigned, State.in_progress})
 
 #: Which role may make which move, as ``(from_state, to_state) -> roles``.
 #:
-#: - A client reports: ``reported``->``quoted`` is the server pricing the report
-#:   on the client's behalf, and ``quoted``->``accepted`` is the client agreeing
-#:   it, which is what finishes the report. A client may also decline, and may
-#:   reopen a closed fault. A client may **never** close their own fault.
-#: - The office quotes, assigns, cancels and closes.
-#: - A technician triages and resolves, and only faults assigned to them — the
-#:   assignment check is enforced in the service, which has the row to hand.
+#: - The system assigns a fault as it is logged. The admin assigns one the
+#:   system could not, and overrides any assignment before work is closed.
+#: - The technician starts and closes, and only faults assigned to them.
+#: - A client reopens a closed fault of their own ("it is not fixed"). A client
+#:   may **never** close a fault.
 ROLE_PERMISSIONS: dict[tuple[State, State], frozenset[Role]] = {
-    (State.reported, State.quoted): frozenset({Role.client, Role.office}),
-    (State.reported, State.cancelled): frozenset({Role.client, Role.office}),
-    (State.quoted, State.accepted): frozenset({Role.client}),
-    (State.quoted, State.declined): frozenset({Role.client}),
-    (State.quoted, State.cancelled): frozenset({Role.office}),
-    (State.accepted, State.assigned): frozenset({Role.office}),
-    (State.accepted, State.triaged): frozenset({Role.technician}),
-    (State.accepted, State.cancelled): frozenset({Role.office}),
-    (State.declined, State.quoted): frozenset({Role.office}),
-    (State.declined, State.cancelled): frozenset({Role.office}),
-    (State.assigned, State.triaged): frozenset({Role.technician}),
+    (State.reported, State.assigned): frozenset({Role.system, Role.office}),
+    (State.reported, State.cancelled): frozenset({Role.office}),
+    (State.assigned, State.assigned): frozenset({Role.office}),
+    (State.assigned, State.in_progress): frozenset({Role.technician}),
     (State.assigned, State.cancelled): frozenset({Role.office}),
-    (State.triaged, State.resolved): frozenset({Role.technician}),
-    (State.triaged, State.cancelled): frozenset({Role.office}),
-    (State.resolved, State.closed): frozenset({Role.office}),
+    (State.in_progress, State.closed): frozenset({Role.technician}),
+    (State.in_progress, State.cancelled): frozenset({Role.office}),
     (State.closed, State.reopened): frozenset({Role.client, Role.office}),
-    (State.reopened, State.triaged): frozenset({Role.technician}),
-    (State.reopened, State.assigned): frozenset({Role.office}),
-    (State.reopened, State.cancelled): frozenset({Role.office}),
 }
 
-#: Transitions only a technician assigned to the fault may make.
+#: Transitions only the technician assigned to the fault may make.
 REQUIRES_ASSIGNMENT: frozenset[tuple[State, State]] = frozenset(
     {
-        (State.accepted, State.triaged),
-        (State.assigned, State.triaged),
-        (State.reopened, State.triaged),
-        (State.triaged, State.resolved),
+        (State.assigned, State.in_progress),
+        (State.in_progress, State.closed),
     }
 )
 

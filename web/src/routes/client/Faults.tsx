@@ -12,27 +12,10 @@ export function ClientFaults() {
 
   if (!faults) return <Loading what="Fetching your faults" />;
 
-  const waiting = faults.filter((f) => f.state === "quoted");
-
   return (
     <>
       <h2>Your faults</h2>
-      <p className="lede">Everything you have reported, newest first.</p>
-
-      {waiting.length > 0 ? (
-        <Card>
-          <h3>Waiting for your approval</h3>
-          <p className="muted">
-            {waiting.length === 1 ? "A quote needs" : `${waiting.length} quotes need`} your
-            approval before we can send anyone out.
-          </p>
-          <div className="actions">
-            <Link className="btn" to={`/faults/${waiting[0]!.id}`}>
-              Review the charge
-            </Link>
-          </div>
-        </Card>
-      ) : null}
+      <p className="lede">Everything you have logged, newest first.</p>
 
       {faults.length === 0 ? (
         <Card>
@@ -50,7 +33,7 @@ export function ClientFaults() {
               id={fault.id}
               state={fault.state}
               title={fault.description.slice(0, 70)}
-              meta={`${CLIENT_WORDS[fault.state]} · reported ${when(fault.created_at)}`}
+              meta={`${CLIENT_WORDS[fault.state]} · logged ${when(fault.created_at)}`}
               to={`/faults/${fault.id}`}
             />
           ))}

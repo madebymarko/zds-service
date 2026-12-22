@@ -211,6 +211,10 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   and removal of the quote step from the client UI.
 - **Phase 10: auto-assignment.** Assignment inside the report transaction, the admin
   override, and notifications to the admin and to the old and new technician.
+  *Done together with Phase 9*, since without the quote step a fault had no other way to
+  reach a technician. Phase 9 also moved closing to the technician; until Phase 11 the
+  invoice is still computed from the standard rate in force on the day the fault was
+  logged, plus parts, with the old warranty rule.
 - **Phase 11: closing a job.** Fault report, time spent, technician-written invoice with
   lines, admin notification, void and reissue, and the print view.
 - **Phase 12: confirmation and feedback.** "Was it fixed?", reopen on No, ratings, and the

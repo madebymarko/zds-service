@@ -8,20 +8,19 @@ import {
   type FaultDetailOut,
   type InvoiceOut,
   type PartOut,
-  type QuoteOut,
 } from "../../api/client";
 import { Card, Loading, Note, Pill, STATE_WORDS } from "../../components/bits";
 
 export function OfficeFault() {
   const { id = "" } = useParams();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
-  const [quote, setQuote] = useState<QuoteOut | null>(null);
   const [invoice, setInvoice] = useState<InvoiceOut | null>(null);
   const [parts, setParts] = useState<PartOut[]>([]);
   const [technicians, setTechnicians] = useState<
     { id: string; name: string; open_jobs: number }[]
   >([]);
   const [picked, setPicked] = useState("");
+  const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -30,16 +29,11 @@ export function OfficeFault() {
     setFault(detail);
     setParts(await api.faults.parts(id));
     try {
-      setQuote(await api.quotes.get(id));
-    } catch {
-      setQuote(null);
-    }
-    try {
       setInvoice(await api.invoices.forFault(id));
     } catch {
       setInvoice(null);
     }
-    if (detail.state === "accepted" || detail.state === "reopened") {
+    if (detail.state === "reported" || detail.state === "assigned") {
       setTechnicians(await api.faults.technicians(id));
     }
   }, [id]);
@@ -63,8 +57,10 @@ export function OfficeFault() {
     }
   }
 
-  const canQuote = fault.state === "reported" || fault.state === "declined";
-  const canAssign = fault.state === "accepted" || fault.state === "reopened";
+  // Unassigned, or the admin overriding the system's choice before work starts.
+  const canAssign = fault.state === "reported" || fault.state === "assigned";
+  const overriding = fault.state === "assigned";
+  const others = technicians.filter((tech) => tech.id !== fault.assigned_to);
 
   return (
     <>
@@ -77,74 +73,69 @@ export function OfficeFault() {
       </p>
 
       <Card>
-        <h3>Reported fault</h3>
+        <h3>Logged fault</h3>
         <p style={{ whiteSpace: "pre-wrap", margin: "0 0 10px" }}>{fault.description}</p>
         <dl className="facts">
           <dt>Classification</dt>
-          <dd>{fault.classification ?? "unclassified — quote by hand"}</dd>
-          <dt>Commissioned</dt>
+          <dd>{fault.classification ?? "unclassified"}</dd>
+          <dt>Installed</dt>
           <dd>{fault.installation?.installed_on ?? "—"}</dd>
+          <dt>Logged</dt>
+          <dd>{when(fault.created_at)}</dd>
           <dt>Technician</dt>
           <dd>{fault.assigned_to_name ?? "—"}</dd>
           {fault.parent_call_out_waived ? (
             <>
               <dt>Reopened</dt>
-              <dd>no second call-out</dd>
+              <dd>return visit, no second call-out</dd>
             </>
           ) : null}
         </dl>
+        {fault.charge_notice_text ? (
+          <Note tone="plain" title="The client was told">
+            {fault.charge_notice_text}
+          </Note>
+        ) : null}
       </Card>
-
-      {canQuote ? (
-        <Card>
-          <h3>Quote the call-out by hand</h3>
-          <p className="muted">
-            Reports normally price themselves, so a fault waiting here either failed
-            automatic pricing or was declined by the client.
-            The fee schedule version in force today is pinned to this quote, so a later
-            fee change will not alter it.
-          </p>
-          <div className="actions">
-            <button disabled={busy} onClick={() => void act(() => api.quotes.issue(id))}>
-              {busy ? <span className="spin" /> : null} Send the quote to the client
-            </button>
-          </div>
-        </Card>
-      ) : null}
-
-      {quote ? (
-        <Card>
-          <h3>Quote</h3>
-          <dl className="facts">
-            <dt>Call-out</dt>
-            <dd>{money(quote.call_out_fee, quote.currency)}</dd>
-            <dt>Fee version</dt>
-            <dd>v{quote.fee_schedule_version} (pinned)</dd>
-            <dt>Issued</dt>
-            <dd>{when(quote.issued_at)}</dd>
-            <dt>Accepted</dt>
-            <dd>{quote.accepted_at ? when(quote.accepted_at) : "not yet"}</dd>
-          </dl>
-        </Card>
-      ) : null}
 
       {canAssign ? (
         <Card>
-          <h3>Assign a technician</h3>
+          <h3>{overriding ? "Reassign" : "Assign a technician"}</h3>
+          {overriding ? (
+            <p className="muted">
+              Assigned to {fault.assigned_to_name}. Both technicians are told if you move it.
+            </p>
+          ) : (
+            <p className="muted">
+              Nobody with the skill was free when this was logged.
+            </p>
+          )}
           <select value={picked} onChange={(e) => setPicked(e.target.value)}>
-            <option value="">Least loaded with the right skill</option>
-            {technicians.map((tech) => (
+            {overriding ? (
+              <option value="">Choose a technician</option>
+            ) : (
+              <option value="">Least loaded with the right skill</option>
+            )}
+            {others.map((tech) => (
               <option key={tech.id} value={tech.id}>
                 {tech.name} — {tech.open_jobs} open
               </option>
             ))}
           </select>
+          {overriding ? (
+            <>
+              <label htmlFor="why">Why (kept on the record)</label>
+              <input id="why" value={why} onChange={(e) => setWhy(e.target.value)} />
+            </>
+          ) : null}
           <div className="actions">
             <button
-              disabled={busy}
-              onClick={() => void act(() => api.faults.assign(id, picked || null))}
+              disabled={busy || (overriding && !picked)}
+              onClick={() =>
+                void act(() => api.faults.assign(id, picked || null, why.trim() || undefined))
+              }
             >
-              {busy ? <span className="spin" /> : null} Assign
+              {busy ? <span className="spin" /> : null} {overriding ? "Reassign" : "Assign"}
             </button>
           </div>
         </Card>
@@ -165,25 +156,6 @@ export function OfficeFault() {
             A part was replaced, so this is equipment failure rather than workmanship. The
             warranty will not cover it.
           </Note>
-        </Card>
-      ) : null}
-
-      {fault.state === "resolved" ? (
-        <Card>
-          <h3>Close and invoice</h3>
-          <p className="muted">
-            Closing settles the warranty from the parts logged and issues the invoice,
-            with the reason recorded in full.
-          </p>
-          <div className="actions">
-            <button
-              className="good"
-              disabled={busy}
-              onClick={() => void act(() => api.jobs.close(id))}
-            >
-              {busy ? <span className="spin" /> : null} Close the job
-            </button>
-          </div>
         </Card>
       ) : null}
 
@@ -213,7 +185,7 @@ export function OfficeFault() {
         </Card>
       ) : null}
 
-      {!["closed", "cancelled"].includes(fault.state) ? (
+      {["reported", "assigned", "in_progress"].includes(fault.state) ? (
         <Card>
           <div className="actions">
             <button
@@ -233,9 +205,13 @@ export function OfficeFault() {
           {(fault.transitions ?? []).map((step, index) => (
             <div key={index} style={{ display: "contents" }}>
               <dt>
-                {step.from_state ?? "new"} → {STATE_WORDS[step.to_state]}
+                {step.from_state ? STATE_WORDS[step.from_state] : "new"} →{" "}
+                {STATE_WORDS[step.to_state]}
               </dt>
-              <dd>{when(step.occurred_at)}</dd>
+              <dd>
+                {when(step.occurred_at)} · {step.actor_role === "office" ? "admin" : step.actor_role}
+                {step.reason ? ` · ${step.reason}` : ""}
+              </dd>
             </div>
           ))}
         </dl>

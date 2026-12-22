@@ -2,48 +2,47 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { State } from "../api/client";
 
-/** Neutral wording, for the office board and the technician's list. */
+/**
+ * Neutral wording, for the admin board and the technician's list. The retired
+ * states (quoted, accepted, declined, resolved) appear only in the history of
+ * faults logged before Revision 2.
+ */
 export const STATE_WORDS: Record<State, string> = {
-  reported: "Reported",
-  quoted: "Quoted",
-  accepted: "Accepted",
-  declined: "Declined",
+  reported: "Unassigned",
   assigned: "Assigned",
-  triaged: "On site",
-  resolved: "Resolved",
+  in_progress: "In progress",
   closed: "Closed",
   reopened: "Reopened",
   cancelled: "Cancelled",
+  quoted: "Quoted",
+  accepted: "Accepted",
+  declined: "Declined",
+  resolved: "Resolved",
 };
 
-/**
- * The same states said to the client, in their terms. "Awaiting your approval"
- * is true for them and wrong for the office, so the two are kept apart.
- */
+/** The same states said to the client, in their terms. */
 export const CLIENT_WORDS: Record<State, string> = {
   ...STATE_WORDS,
-  reported: "Working out the charge",
-  quoted: "Not sent yet — the charge needs your approval",
-  accepted: "Approved — technician to be sent",
+  reported: "Logged — finding a technician",
   assigned: "Technician assigned",
-  triaged: "Technician on site",
+  in_progress: "Technician at work",
   closed: "Closed — invoice issued",
+  reopened: "Reopened — see the new report",
 };
 
 /**
  * The same states again, as things that *happened*, for the client's history
  * list. A heading says where a fault stands now; a history line says what was
- * done and by whom. "Not sent yet — the charge needs your approval" is right
- * at the top of the screen and nonsense as a dated entry below it.
+ * done and by whom.
  */
 export const CLIENT_EVENT_WORDS: Record<State, string> = {
   ...STATE_WORDS,
-  reported: "You described the fault",
+  reported: "You logged the fault",
   quoted: "We worked out the charge",
   accepted: "You agreed the charge",
   declined: "You declined the charge",
   assigned: "Technician assigned",
-  triaged: "Technician arrived",
+  in_progress: "Technician started work",
   resolved: "Fixed on site",
   closed: "Closed — invoice issued",
   reopened: "You reopened it",
@@ -51,7 +50,7 @@ export const CLIENT_EVENT_WORDS: Record<State, string> = {
 };
 
 export function Pill({ state }: { state: State }) {
-  return <span className={`pill ${state}`}>{state}</span>;
+  return <span className={`pill ${state}`}>{STATE_WORDS[state].toLowerCase()}</span>;
 }
 
 export function Card({ children, flush }: { children: ReactNode; flush?: boolean }) {

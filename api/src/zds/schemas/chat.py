@@ -22,7 +22,7 @@ class ChatStatusOut(BaseModel):
     """Whether the assistant can run at all.
 
     When false the client skips the chat and reports the fault directly; the
-    office quotes it by hand. This is a supported path, not an error.
+    admin classifies it. This is a supported path, not an error.
     """
 
     available: bool
@@ -35,4 +35,4 @@ class ClassifyOut(BaseModel):
     client_checks_exhausted: bool = False
     urgent: bool = False
     routed_to_office: bool = False
-    """True when the assistant was unavailable and the office will quote by hand."""
+    """True when the assistant was unavailable: the fault is logged unclassified for the admin."""

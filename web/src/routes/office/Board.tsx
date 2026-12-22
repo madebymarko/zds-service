@@ -3,15 +3,12 @@ import { api, when, type FaultOut, type State } from "../../api/client";
 import { Card, Empty, FaultRow, Loading, STATE_WORDS } from "../../components/bits";
 import { useLiveUpdates } from "../../live";
 
-// A report prices itself and ends with the client agreeing the charge, so the
-// first two columns are reports that never finished — not a queue of work. The
-// office only has to touch them when pricing failed or the client said no.
+// A logged fault is assigned as it arrives, so the first column is the
+// exception: faults nobody with the skill was free to take.
 const COLUMNS: { heading: string; states: State[]; hint: string }[] = [
-  { heading: "To price by hand", states: ["reported", "declined"], hint: "Automatic pricing failed, or the client declined the charge." },
-  { heading: "Unfinished reports", states: ["quoted"], hint: "The client saw the charge and has not agreed it. Nobody can be dispatched." },
-  { heading: "To assign", states: ["accepted"], hint: "Approved. Pick a technician." },
-  { heading: "On the job", states: ["assigned", "triaged", "reopened"], hint: "With a technician." },
-  { heading: "To close", states: ["resolved"], hint: "Resolved on site. Closing issues the invoice." },
+  { heading: "Unassigned", states: ["reported"], hint: "No active technician had the skill. Assign one." },
+  { heading: "Assigned", states: ["assigned"], hint: "Waiting for the technician to start. You can reassign." },
+  { heading: "In progress", states: ["in_progress"], hint: "The technician is working. They close it with the invoice." },
 ];
 
 export function OfficeBoard() {

@@ -12,11 +12,13 @@ import {
 import { Card, Loading, Note, Pill, STATE_WORDS } from "../../components/bits";
 
 /**
- * The close-job screen.
+ * The job screen: start, log parts, close.
  *
- * It warns the technician **before** they add a part that doing so voids the
- * client's workmanship warranty. The warning comes from the server's
- * warranty-preview, which runs the same pure function the invoice will.
+ * The technician closes the job, and the invoice is issued with it. Until
+ * Phase 11 of Revision 2 the invoice is still computed (standard rate, parts,
+ * the old warranty rule), so the screen still warns before a part is added;
+ * Phase 11 replaces this with the resolution report and the invoice the
+ * technician writes.
  */
 export function TechJob() {
   const { id = "" } = useParams();
@@ -27,7 +29,6 @@ export function TechJob() {
   const [description, setDescription] = useState("");
   const [rands, setRands] = useState("");
   const [confirming, setConfirming] = useState(false);
-  const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -77,7 +78,7 @@ export function TechJob() {
         <dl className="facts">
           <dt>Classification</dt>
           <dd>{fault.classification ?? "unclassified"}</dd>
-          <dt>Commissioned</dt>
+          <dt>Installed</dt>
           <dd>{fault.installation?.installed_on ?? "—"}</dd>
           <dt>Address</dt>
           <dd style={{ textAlign: "right" }}>{fault.installation?.address}</dd>
@@ -90,9 +91,9 @@ export function TechJob() {
         </Note>
       ) : null}
 
-      {fault.state === "assigned" || fault.state === "reopened" ? (
+      {fault.state === "assigned" ? (
         <Card>
-          <h3>On site?</h3>
+          <h3>Starting work?</h3>
           <div className="actions">
             <button disabled={busy} onClick={() => void act(() => api.jobs.start(id))}>
               {busy ? <span className="spin" /> : null} Start this job
@@ -101,7 +102,7 @@ export function TechJob() {
         </Card>
       ) : null}
 
-      {fault.state === "triaged" ? (
+      {fault.state === "in_progress" ? (
         <>
           <Card>
             <h3>Parts replaced</h3>
@@ -192,30 +193,23 @@ export function TechJob() {
 
           <Card>
             <h3>Finished?</h3>
-            <label htmlFor="notes">What did you do?</label>
-            <textarea
-              id="notes"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Cleared the safety beam and realigned it."
-            />
+            <p className="muted">
+              Closing the job issues the invoice to the client and tells the admin.
+            </p>
             <div className="actions">
               <button
                 className="good"
                 disabled={busy}
                 onClick={() =>
                   void act(async () => {
-                    await api.jobs.resolve(id, notes.trim() || undefined);
+                    await api.jobs.close(id);
                     navigate("/");
                   })
                 }
               >
-                {busy ? <span className="spin" /> : null} Mark resolved
+                {busy ? <span className="spin" /> : null} Close the job and issue the invoice
               </button>
             </div>
-            <p className="muted" style={{ marginTop: 12 }}>
-              The office closes the job and issues the invoice.
-            </p>
           </Card>
         </>
       ) : null}

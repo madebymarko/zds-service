@@ -3,11 +3,10 @@ import { useNavigate } from "react-router-dom";
 import {
   ApiError,
   api,
-  money,
   streamChatReply,
+  type ChargeNoticeOut,
   type ChatTurn,
   type InstallationOut,
-  type ReportedFaultOut,
 } from "../../api/client";
 import { Card, Loading, Note } from "../../components/bits";
 
@@ -19,18 +18,19 @@ const KIND_WORDS: Record<string, string> = {
 };
 
 /**
- * Reporting a fault, in three steps: which installation, what is happening,
- * and then the charge.
+ * Logging a fault, in three steps: which system, what is happening (with the
+ * assistant's safe checks), and then the charge notice.
  *
- * The last step is the point. Invariant 1 — a fault is not reported until the
- * client has agreed the call-out charge — means the fee is not an errand for
- * later: describing the fault prices it, the client sees the amount and the
- * warranty condition here, and agreeing to it is what files the report.
+ * Revision 2, rule 1: no fault is logged without the charge notice. The last
+ * screen shows what a visit may cost (the standard call-out plus any spare
+ * parts) and "Log the fault" sends that exact text back, so the record shows
+ * what the client was told. The server assigns a technician in the same
+ * request and the admin sees it live.
  *
- * The assistant tries a few safe checks first. If it is unavailable — no API
- * key, or the API is down — the description goes through without it, which is
- * a supported path and not an error. The charge never depends on it: the fee
- * comes from the fee schedule, and the assistant only classifies.
+ * The assistant tries a few safe checks first. If it is unavailable (no API
+ * key, or the API is down) the description goes through without it, which is a
+ * supported path and not an error. The notice never depends on it: the server
+ * builds it from the fee schedule.
  */
 export function ReportFault() {
   const navigate = useNavigate();
@@ -44,7 +44,11 @@ export function ReportFault() {
   const [streaming, setStreaming] = useState(false);
   const [officeOnly, setOfficeOnly] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [reported, setReported] = useState<ReportedFaultOut | null>(null);
+  const [ready, setReady] = useState<{
+    description: string;
+    classification: string | null;
+    notice: ChargeNoticeOut;
+  } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -109,7 +113,8 @@ export function ReportFault() {
     });
   }
 
-  async function submit() {
+  /** Step two to three: summarise what was said, and fetch the notice to show. */
+  async function toNotice() {
     if (!chosen) return;
     setSubmitting(true);
     setProblem(null);
@@ -119,13 +124,9 @@ export function ReportFault() {
 
       let classification: string | null = null;
       if (useAssistant) {
-        const result = await api.chat.classify(chosen.id, turns);
-        classification = result.classification;
+        classification = (await api.chat.classify(chosen.id, turns)).classification;
       }
-
-      // The reply carries the quote. Nothing is filed yet: the next screen
-      // shows the charge, and accepting it is what finishes the report.
-      setReported(await api.faults.report(chosen.id, description, classification));
+      setReady({ description, classification, notice: await api.faults.chargeNotice() });
     } catch (error) {
       setProblem(error instanceof ApiError ? error.detail : "Something went wrong.");
     } finally {
@@ -133,65 +134,54 @@ export function ReportFault() {
     }
   }
 
-  async function settle(decision: "accept" | "decline") {
-    if (!reported) return;
+  async function logIt() {
+    if (!chosen || !ready) return;
     setSubmitting(true);
     setProblem(null);
     try {
-      if (decision === "accept") await api.quotes.accept(reported.id);
-      else await api.quotes.decline(reported.id);
-      navigate(`/faults/${reported.id}`);
+      const fault = await api.faults.report(
+        chosen.id,
+        ready.description,
+        ready.classification,
+        ready.notice.text,
+      );
+      navigate(`/faults/${fault.id}`);
     } catch (error) {
-      setProblem(error instanceof ApiError ? error.detail : "Something went wrong.");
+      if (error instanceof ApiError && error.detail.includes("charge notice has changed")) {
+        // The fee changed while the screen was open. Show the new notice.
+        setReady({ ...ready, notice: await api.faults.chargeNotice() });
+        setProblem("The charge has just changed. Please read the notice again.");
+      } else {
+        setProblem(error instanceof ApiError ? error.detail : "Something went wrong.");
+      }
       setSubmitting(false);
     }
   }
 
-  // Step three — the charge. The report stands or falls here.
-  if (reported) {
-    const quote = reported.quote;
+  // Step three: the notice. Nothing is logged until the client taps the button.
+  if (ready) {
     return (
       <>
-        <h2>One last thing</h2>
+        <h2>Before you log it</h2>
         <p className="lede">
           {KIND_WORDS[chosen.kind] ?? chosen.kind} · {chosen.site_name}
         </p>
 
-        {quote ? (
-          <Card>
-            <h3>The call-out charge</h3>
-            <div className="total">
-              <span>Call-out</span>
-              <span className="amount">{money(quote.call_out_fee, quote.currency)}</span>
-            </div>
-            <Note tone="warn" title="What this depends on">
-              {quote.warranty_condition_text}
-            </Note>
-            <div className="actions">
-              <button className="good" disabled={submitting} onClick={() => void settle("accept")}>
-                {submitting ? <span className="spin" /> : null} I agree — report this fault
-              </button>
-              <button className="quiet" disabled={submitting} onClick={() => void settle("decline")}>
-                {quote.call_out_fee > 0 ? "No, not at that price" : "Not now"}
-              </button>
-            </div>
-            <p className="muted" style={{ marginTop: 12 }}>
-              Nothing is scheduled until you agree. Nobody will be sent out before then.
-            </p>
-          </Card>
-        ) : (
-          <Card>
-            <h3>The office will come back to you</h3>
-            <p className="muted">
-              We have your report, but we could not work out the call-out charge
-              automatically. The ZDS office will send you the charge to approve. Nobody
-              will be sent out until you have agreed it.
-            </p>
-            <div className="actions">
-              <button onClick={() => navigate(`/faults/${reported.id}`)}>See the report</button>
-            </div>
-          </Card>
-        )}
+        <Card>
+          <h3>What a visit may cost</h3>
+          <Note tone="warn">{ready.notice.text}</Note>
+          <div className="actions">
+            <button className="good" disabled={submitting} onClick={() => void logIt()}>
+              {submitting ? <span className="spin" /> : null} Log the fault
+            </button>
+            <button className="quiet" disabled={submitting} onClick={() => setReady(null)}>
+              Back
+            </button>
+          </div>
+          <p className="muted" style={{ marginTop: 12 }}>
+            A technician is assigned as soon as you log it, and ZDS is told straight away.
+          </p>
+        </Card>
 
         {problem ? <Note tone="bad">{problem}</Note> : null}
       </>
@@ -243,14 +233,14 @@ export function ReportFault() {
             {useAssistant ? "Send" : "Add"}
           </button>
           {turns.some((t) => t.role === "user") ? (
-            <button className="quiet" onClick={() => void submit()} disabled={submitting}>
-              {submitting ? <span className="spin" /> : null} Continue to the charge
+            <button className="quiet" onClick={() => void toNotice()} disabled={submitting}>
+              {submitting ? <span className="spin" /> : null} Still not fixed — continue
             </button>
           ) : null}
         </div>
         <p className="muted" style={{ marginTop: 12 }}>
-          The next screen shows the call-out charge. Your report is not filed until you
-          agree to it.
+          If the checks do not fix it, the next screen shows what a visit may cost before
+          you log the fault.
         </p>
       </Card>
       {problem ? <Note tone="bad">{problem}</Note> : null}

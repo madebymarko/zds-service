@@ -7,8 +7,9 @@ cache prefix.
 
 **The bot never emits a price.** Its structured output has no price field, these
 instructions forbid naming amounts, and the one client-visible string it
-produces is screened for currency before it is shown. Prices come from
-``zds.domain.pricing``, server-side, from the pinned fee schedule version.
+produces is screened for currency before it is shown. The charge notice the
+client sees before logging a fault comes from ``zds.domain.notice``, built by
+the server from the fee schedule.
 """
 
 from __future__ import annotations
@@ -73,8 +74,9 @@ Rules you must not break:
 
 - **Never state, estimate, imply or hint at any price, fee, charge or amount.** Not the \
 call-out, not a part, not a range, not "it may be expensive". If the client asks what it will \
-cost, say the charge will be confirmed before anyone is sent out, and move on. The server \
-states the charge, not you.
+cost, say the app shows them what a visit may cost before they log the fault, and the \
+technician confirms the final amount on the invoice, then move on. The server states the \
+charge, not you.
 - **Never tell a client to open equipment, touch wiring, replace a fuse or an internal \
 component, adjust gate force or travel limits, reconfigure a network, or bypass or reprogram a \
 sensor.** That work is a qualified technician's, and saying otherwise could get someone hurt.

@@ -1,4 +1,4 @@
-"""Reporting, listing and moving faults.
+"""Logging, listing and moving faults.
 
 Every route here depends on the scoping dependency, so a client sees only their
 own faults and a technician only their assignments. A guessed id is a 404.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -17,29 +18,28 @@ from zds.auth.deps import (
     CurrentUser,
     ScopedFault,
     SessionDep,
-    SettingsDep,
     actor_for,
     fault_scope_filter,
     require_role,
 )
-from zds.config import Settings
-from zds.domain.errors import DomainError, InvalidRequest, NotFound
+from zds.domain.errors import InvalidRequest, NotFound
+from zds.domain.notice import charge_notice
 from zds.domain.states import Role, State
-from zds.models import Client, Fault, FaultTransition, Installation, Quote, Site, User
-from zds.schemas.billing import PartOut, QuoteOut
+from zds.models import Client, Fault, FaultTransition, Installation, Site, User
+from zds.schemas.billing import PartOut
 from zds.schemas.common import Ok
 from zds.schemas.faults import (
     AssignIn,
+    ChargeNoticeOut,
     FaultDetailOut,
     FaultOut,
     InstallationOut,
     ReasonIn,
     ReopenIn,
-    ReportedFaultOut,
     ReportFaultIn,
     TransitionOut,
 )
-from zds.services import assignment, jobs, quoting
+from zds.services import assignment, charges, jobs
 from zds.services.transitions import report_fault, transition
 
 log = logging.getLogger(__name__)
@@ -61,57 +61,57 @@ async def list_faults(
     return [FaultOut.model_validate(row) for row in rows]
 
 
-@router.post("", response_model=ReportedFaultOut, status_code=201)
-async def report(
-    body: ReportFaultIn,
+@router.get("/charge-notice", response_model=ChargeNoticeOut)
+async def get_charge_notice(
     user: CurrentUser,
     session: SessionDep,
-    settings: SettingsDep,
-) -> ReportedFaultOut:
-    """Describe a fault, and get the call-out charge back with it.
+    repeat_visit: bool = Query(default=False),
+) -> ChargeNoticeOut:
+    """The notice to show the client before they log a fault (Revision 2, rule 1)."""
+    today = datetime.now(UTC).date()
+    rate = await charges.standard_rate(session, today)
+    return ChargeNoticeOut(
+        text=charge_notice(rate, repeat_visit=repeat_visit),
+        call_out_fee=None if rate is None else rate.call_out_fee,
+        currency=None if rate is None else rate.currency,
+    )
 
-    Invariant 1: reporting ends with the charge. The fault is created and then
-    priced in the same request, so the client's next screen is the fee and the
-    warranty condition, and their acceptance is what finishes the report. The
-    fee comes from the fee schedule, so this works whether or not the assistant
-    is available — the assistant only classifies, it never prices.
+
+async def _check_notice(session: AsyncSession, shown: str, *, repeat_visit: bool) -> None:
+    """Refuse a report unless the client saw the notice the server shows today.
+
+    A mismatch is almost always a fee change between the screen loading and the
+    tap. Make the client look again rather than record a notice nobody saw.
     """
+    expected = await charges.current_notice(
+        session, today=datetime.now(UTC).date(), repeat_visit=repeat_visit
+    )
+    if shown.strip() != expected:
+        raise InvalidRequest(
+            "the charge notice has changed since it was shown; show the client the "
+            "current notice and ask again"
+        )
+
+
+@router.post("", response_model=FaultOut, status_code=201)
+async def report(body: ReportFaultIn, user: CurrentUser, session: SessionDep) -> FaultOut:
+    """Log a fault, after the client has seen the charge notice.
+
+    In the same transaction the fault is assigned to the least-loaded capable
+    technician, and the admin and that technician are notified. If nobody can
+    take it, it stays ``reported`` and the admin is told it is unassigned.
+    """
+    await _check_notice(session, body.charge_notice_text, repeat_visit=False)
     fault = await report_fault(
         session,
         installation_id=body.installation_id,
         actor=actor_for(user),
         description=body.description,
         classification=body.classification,
+        charge_notice_text=body.charge_notice_text.strip(),
     )
-    return await _with_quote(session, fault, user, settings)
-
-
-async def _with_quote(
-    session: AsyncSession,
-    fault: Fault,
-    user: User,
-    settings: Settings,
-) -> ReportedFaultOut:
-    """Price a just-created fault and return the two together.
-
-    Pricing runs in its own transaction, so a failure here leaves a reported
-    fault with no quote rather than no fault at all. That is the office's manual
-    quoting path, which is still supported: the client is told the office will
-    come back to them, and nobody can be dispatched either way.
-    """
-    quote: Quote | None = None
-    try:
-        quote = await quoting.issue_quote(
-            session, fault=fault, actor=actor_for(user), settings=settings
-        )
-    except DomainError as error:
-        # Only configuration can land here: no fee schedule in force today, or
-        # an installation with no commissioning date. Say so in the log rather
-        # than lose it, and let the client's report stand for manual pricing.
-        log.warning("could not price fault %s on report: %s", fault.id, error)
-    out = ReportedFaultOut.model_validate(fault)
-    out.quote = None if quote is None else QuoteOut.model_validate(quote)
-    return out
+    await session.refresh(fault)
+    return FaultOut.model_validate(fault)
 
 
 @router.get("/{fault_id}", response_model=FaultDetailOut)
@@ -169,7 +169,11 @@ async def assign(
     user: CurrentUser,
     session: SessionDep,
 ) -> FaultOut:
-    """Assign a technician. Only reachable once the client has accepted the quote."""
+    """Assign a fault nobody could take, or override an assignment.
+
+    The previous technician, if any, is told they are off the job; the new one
+    is told it is theirs.
+    """
     technician_id = body.technician_id
     if technician_id is None:
         kind = await session.scalar(
@@ -181,12 +185,14 @@ async def assign(
         if technician_id is None:
             raise InvalidRequest("no active technician has the skill for this installation")
 
+    overriding = fault.state is State.assigned
+    default_reason = "reassigned by the admin" if overriding else "assigned by the admin"
     await transition(
         session,
         fault_id=fault.id,
         to_state=State.assigned,
         actor=actor_for(user),
-        reason="technician assigned",
+        reason=body.reason or default_reason,
         assign_to=technician_id,
     )
     await session.refresh(fault)
@@ -212,23 +218,28 @@ async def cancel(
     return FaultOut.model_validate(fault)
 
 
-@router.post("/{fault_id}/reopen", response_model=ReportedFaultOut, status_code=201)
+@router.post("/{fault_id}/reopen", response_model=FaultOut, status_code=201)
 async def reopen(
     body: ReopenIn,
     fault: ScopedFault,
     user: CurrentUser,
     session: SessionDep,
-    settings: SettingsDep,
-) -> ReportedFaultOut:
-    """Reopen a closed fault. The new fault carries no second call-out fee.
+) -> FaultOut:
+    """Reopen a closed fault: it was not fixed.
 
-    Reopening is reporting, so it ends the same way: the child fault comes back
-    priced — at nothing, bar any part — for the client to agree.
+    The new fault is logged like any other, after the return-visit notice, and
+    assigned at once. It carries no second call-out fee.
     """
+    await _check_notice(session, body.charge_notice_text, repeat_visit=True)
     child = await jobs.reopen(
-        session, fault=fault, actor=actor_for(user), description=body.description
+        session,
+        fault=fault,
+        actor=actor_for(user),
+        description=body.description,
+        charge_notice_text=body.charge_notice_text.strip(),
     )
-    return await _with_quote(session, child, user, settings)
+    await session.refresh(child)
+    return FaultOut.model_validate(child)
 
 
 @router.get("/{fault_id}/technicians", dependencies=[Depends(require_role(Role.office))])

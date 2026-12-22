@@ -8,18 +8,6 @@ from pydantic import BaseModel, Field
 from zds.schemas.common import ApiModel
 
 
-class QuoteOut(ApiModel):
-    id: uuid.UUID
-    fault_id: uuid.UUID
-    fee_schedule_version: int
-    call_out_fee: int
-    currency: str
-    warranty_condition_text: str
-    issued_at: datetime
-    accepted_at: datetime | None
-    declined_at: datetime | None
-
-
 class LogPartIn(BaseModel):
     description: str = Field(min_length=2, max_length=500)
     part_cost: int = Field(ge=0, description="Minor units (cents).")

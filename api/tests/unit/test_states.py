@@ -1,13 +1,13 @@
-"""The state machine, including Invariant 1 asserted against the table itself."""
+"""The state machine, with Revision 2's rules asserted against the tables themselves."""
 
 from itertools import product
 
 import pytest
 
 from zds.domain.states import (
-    DISPATCHABLE_FROM,
     LEGAL,
     REQUIRES_ASSIGNMENT,
+    RETIRED,
     ROLE_PERMISSIONS,
     Role,
     State,
@@ -32,86 +32,59 @@ def test_legal_moves_are_legal(src: State, dst: State) -> None:
 
 @pytest.mark.parametrize(("src", "dst"), sorted(ILLEGAL_MOVES))
 def test_every_illegal_move_is_rejected(src: State, dst: State) -> None:
-    """The illegal set is generated from the full state product, not hand-picked.
-
-    100 moves in, 19 legal, so this asserts the other 81 are refused.
-    """
+    """The illegal set is generated from the full state product, not hand-picked."""
     assert not is_legal(src, dst)
     assert roles_for(src, dst) == frozenset()
 
 
-def test_invariant_1_dispatch_requires_client_acceptance() -> None:
-    """Invariant 1, asserted by inspecting the table.
-
-    ``triaged`` is where a technician starts work. It is reachable only from
-    ``accepted``, ``assigned`` and ``reopened`` — each of which sits downstream of
-    a quote the client accepted. A future edit that widens this fails here.
-    """
-    reaches_triaged = {src for src, targets in LEGAL.items() if State.triaged in targets}
-    assert reaches_triaged == {State.accepted, State.assigned, State.reopened}
-    assert reaches_triaged == set(DISPATCHABLE_FROM)
-    assert State.triaged not in LEGAL[State.reported]
-    assert State.triaged not in LEGAL[State.quoted]
-    assert State.triaged not in LEGAL[State.declined]
+def test_the_retired_states_are_unreachable_and_inert() -> None:
+    """Pre-Revision-2 history names these; no fault may enter or leave them."""
+    for state in RETIRED:
+        assert LEGAL[state] == frozenset(), state
+        assert not any(state in targets for targets in LEGAL.values()), state
 
 
-def test_a_quote_that_was_never_accepted_cannot_become_a_job() -> None:
-    """No path from ``reported`` to ``triaged`` avoids ``accepted``."""
-    seen: set[State] = set()
-    stack = [(State.reported, frozenset({State.reported}))]
-    paths_to_triaged = []
-    while stack:
-        state, path = stack.pop()
-        for nxt in LEGAL[state]:
-            if nxt == State.triaged:
-                paths_to_triaged.append(path)
-                continue
-            if nxt not in path:
-                stack.append((nxt, path | {nxt}))
-        seen.add(state)
-    assert paths_to_triaged, "expected at least one route to triaged"
-    for path in paths_to_triaged:
-        assert State.accepted in path, f"route to triaged skipping acceptance: {sorted(path)}"
-
-
-def test_invariant_1_only_the_client_finishes_a_report() -> None:
-    """``accepted`` has exactly one way in, and only the client may use it.
-
-    Reporting ends with the charge: the server prices the fault, and the
-    client agreeing that price is what files the report. If another state
-    could reach ``accepted``, or another role could make the move, a report
-    could be filed over the client's head.
-    """
-    ways_in = {src for src, targets in LEGAL.items() if State.accepted in targets}
-    assert ways_in == {State.quoted}, f"accepted is reachable from {ways_in}"
-    assert roles_for(State.quoted, State.accepted) == frozenset({Role.client})
-
-
-def test_cancelled_is_terminal() -> None:
+def test_terminal_states() -> None:
     assert LEGAL[State.cancelled] == frozenset()
+    # The parent of a reopen is finished; its child carries the work.
+    assert LEGAL[State.reopened] == frozenset()
 
 
 def test_role_permissions_cover_exactly_the_legal_moves() -> None:
     assert set(ROLE_PERMISSIONS) == LEGAL_MOVES
 
 
-def test_a_client_may_never_close_their_own_fault() -> None:
-    assert Role.client not in roles_for(State.resolved, State.closed)
-    assert roles_for(State.resolved, State.closed) == frozenset({Role.office})
-    closing_moves = {(src, dst) for (src, dst) in LEGAL_MOVES if dst == State.closed}
-    for move in closing_moves:
-        assert Role.client not in ROLE_PERMISSIONS[move]
-
-
-def test_only_a_technician_triages_or_resolves() -> None:
-    for (src, dst), roles in ROLE_PERMISSIONS.items():
-        if dst in {State.triaged, State.resolved}:
-            assert roles == frozenset({Role.technician}), (src, dst, roles)
-            assert requires_assignment(src, dst)
+def test_only_the_assigned_technician_works_a_fault() -> None:
+    """Starting and closing are the technician's, and only on their own faults."""
+    for dst in (State.in_progress, State.closed):
+        moves = {(s, d) for (s, d) in LEGAL_MOVES if d == dst}
+        assert moves, dst
+        for move in moves:
+            assert ROLE_PERMISSIONS[move] == frozenset({Role.technician}), move
+            assert requires_assignment(*move)
     assert REQUIRES_ASSIGNMENT <= LEGAL_MOVES
 
 
-def test_a_client_may_accept_decline_and_reopen() -> None:
-    assert Role.client in roles_for(State.quoted, State.accepted)
-    assert Role.client in roles_for(State.quoted, State.declined)
+def test_work_starts_only_once_someone_is_assigned() -> None:
+    reaches_in_progress = {src for src, targets in LEGAL.items() if State.in_progress in targets}
+    assert reaches_in_progress == {State.assigned}
+
+
+def test_a_client_may_never_close_or_cancel() -> None:
+    for (_src, dst), roles in ROLE_PERMISSIONS.items():
+        if dst in {State.closed, State.cancelled, State.assigned, State.in_progress}:
+            assert Role.client not in roles, (dst, roles)
+
+
+def test_a_client_may_reopen() -> None:
     assert Role.client in roles_for(State.closed, State.reopened)
+
+
+def test_the_system_only_assigns() -> None:
+    """Auto-assignment is the system actor's one move. It never overrides the admin."""
+    system_moves = {move for move, roles in ROLE_PERMISSIONS.items() if Role.system in roles}
+    assert system_moves == {(State.reported, State.assigned)}
+
+
+def test_only_the_admin_overrides_an_assignment() -> None:
+    assert roles_for(State.assigned, State.assigned) == frozenset({Role.office})

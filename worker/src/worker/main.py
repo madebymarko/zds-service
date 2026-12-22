@@ -53,16 +53,28 @@ BACKOFF_CAP_SECONDS = 3600
 #: Human-readable text per outbox kind. The payload carries the ids; this is
 #: what the person actually reads on their phone.
 TITLES: dict[str, tuple[str, str]] = {
-    "fault.reported": ("New fault reported", "A client has reported a fault."),
-    "quote.issued": ("Your call-out charge", "Please review and accept it so we can attend."),
-    "quote.accepted": ("Quote accepted", "A client accepted their quote — ready to assign."),
-    "quote.declined": ("Quote declined", "A client declined their quote."),
-    "job.assigned": ("New job assigned", "A job has been assigned to you."),
-    "job.started": ("Technician on site", "A technician has started a job."),
-    "job.resolved": ("Job resolved", "A technician has finished a job."),
-    "fault.resolved": ("Your fault is resolved", "The technician has finished on site."),
-    "fault.reopened": ("Fault reopened", "A client reopened a closed fault."),
+    # The admin.
+    "fault.assigned": ("New fault, assigned", "A client logged a fault. Assigned to {technician}."),
+    "fault.unassigned": (
+        "New fault, unassigned",
+        "A client logged a fault and no technician with the skill is free. Assign it.",
+    ),
+    "fault.reassigned": ("Fault reassigned", "Now assigned to {technician}."),
+    "job.started": ("Work started", "{technician} has started a job."),
+    "job.closed": ("Job closed", "{technician} closed a job and issued the invoice."),
+    "fault.reopened": ("Fault reopened", "A client says a closed fault is not fixed."),
+    # The technician.
+    "job.assigned": ("New job", "A fault has been assigned to you."),
+    "job.unassigned": ("Job reassigned", "The admin has given one of your jobs to someone else."),
+    "job.cancelled": ("Job cancelled", "One of your jobs has been cancelled."),
+    # The client.
+    "fault.technician_assigned": (
+        "Technician assigned",
+        "{technician} will attend to your fault.",
+    ),
+    "fault.started": ("Technician at work", "{technician} has started on your fault."),
     "invoice.issued": ("Your invoice", "Your job is closed and the invoice is ready."),
+    "fault.cancelled": ("Fault cancelled", "ZDS has cancelled one of your fault reports."),
 }
 
 
@@ -143,8 +155,16 @@ async def endpoints_for(session: AsyncSession, user_id: str) -> list[Endpoint]:
     return [Endpoint(id=str(r[0]), endpoint=r[1], p256dh=r[2], auth=r[3]) for r in rows]
 
 
+class _Fields(dict[str, object]):
+    """Payload fields for the text above, with a plain word for anything missing."""
+
+    def __missing__(self, key: str) -> str:
+        return "A technician" if key == "technician" else ""
+
+
 def notification_body(message: Claimed) -> str:
     title, body = TITLES.get(message.kind, ("ZDS", "There is an update on your fault."))
+    body = body.format_map(_Fields({k: v for k, v in message.payload.items() if v is not None}))
     return json.dumps(
         {
             "title": title,

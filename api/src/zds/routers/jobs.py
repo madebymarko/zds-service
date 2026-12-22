@@ -1,4 +1,4 @@
-"""The technician's side: starting a job, logging parts, resolving."""
+"""The technician's side: starting a job, logging parts, closing it with the invoice."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from zds.auth.deps import CurrentUser, ScopedFault, SessionDep, SettingsDep, act
 from zds.domain.states import Role, State
 from zds.models import Fault, Installation, Site
 from zds.schemas.billing import InvoiceOut, LogPartIn, PartOut
-from zds.schemas.faults import FaultOut, ReasonIn
+from zds.schemas.faults import FaultOut
 from zds.services import jobs as job_service
 from zds.services.transitions import transition
 
@@ -26,7 +26,7 @@ async def my_jobs(
         select(Fault)
         .where(
             Fault.assigned_to == user.id,
-            Fault.state.in_((State.assigned, State.triaged, State.reopened)),
+            Fault.state.in_((State.assigned, State.in_progress)),
         )
         .order_by(Fault.created_at)
     )
@@ -39,13 +39,13 @@ async def my_jobs(
     dependencies=[Depends(require_role(Role.technician))],
 )
 async def start(fault: ScopedFault, user: CurrentUser, session: SessionDep) -> FaultOut:
-    """Begin work. Unreachable unless the client accepted the quote."""
+    """Begin work. Only the technician the fault is assigned to may."""
     await transition(
         session,
         fault_id=fault.id,
-        to_state=State.triaged,
+        to_state=State.in_progress,
         actor=actor_for(user),
-        reason="technician on site",
+        reason="technician started work",
     )
     await session.refresh(fault)
     return FaultOut.model_validate(fault)
@@ -103,7 +103,7 @@ async def warranty_preview(
     installed_on, site_name = row
 
     parts = await job_service.parts_for(session, fault.id)
-    today = (fault.resolved_on or datetime.now(UTC)).date()
+    today = datetime.now(UTC).date()
 
     as_is = warranty.determine(
         installed_on=installed_on,
@@ -140,26 +140,10 @@ async def warranty_preview(
 
 
 @router.post(
-    "/faults/{fault_id}/resolve",
-    response_model=FaultOut,
-    dependencies=[Depends(require_role(Role.technician))],
-)
-async def resolve(
-    body: ReasonIn,
-    fault: ScopedFault,
-    user: CurrentUser,
-    session: SessionDep,
-) -> FaultOut:
-    await job_service.resolve(session, fault=fault, actor=actor_for(user), notes=body.reason)
-    await session.refresh(fault)
-    return FaultOut.model_validate(fault)
-
-
-@router.post(
     "/faults/{fault_id}/close",
     response_model=InvoiceOut,
     status_code=201,
-    dependencies=[Depends(require_role(Role.office))],
+    dependencies=[Depends(require_role(Role.technician))],
 )
 async def close(
     fault: ScopedFault,
@@ -167,9 +151,9 @@ async def close(
     session: SessionDep,
     settings: SettingsDep,
 ) -> InvoiceOut:
-    """Close a resolved fault and issue its invoice.
+    """The technician closes the job, and the invoice is issued with it.
 
-    The warranty is settled here, from the parts the technician logged.
+    The client and the admin are both notified in the same transaction.
     """
     invoice = await job_service.close_job(
         session, fault=fault, actor=actor_for(user), settings=settings
