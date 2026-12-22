@@ -1,53 +1,50 @@
 # ZDS Service
 
-Clients report faults on their CCTV, gate, intercom or alarm installation, agree the call-out
-charge before anyone is dispatched, and see the invoice once the job is closed. The office
-schedules and quotes; technicians work jobs and record what they replaced.
+Clients report faults on their CCTV, gate motor, intercom or alarm system. The chatbot
+walks them through safe checks first. A logged fault is assigned to a technician at once,
+and the admin sees it live. The technician closes the job with a resolution report and an
+invoice they write themselves. The client confirms the fix and rates it. Technicians also
+file installation reports, which enroll new clients. Job cards summarising both kinds of
+report go to the admin.
 
-`PLAN.md` is the full build specification. This file is the short version: the two invariants
-and the conventions, so a session does not need to re-read the whole plan.
+`PLAN.md` is the full build specification. **Its "Revision 2" section (2026-12-22) replaces
+the original two invariants** and wins wherever the older text disagrees. This file is the
+short version.
 
-## The two invariants
+## The two rules
 
-These are the reason the system exists. Everything else is negotiable.
+**1. No fault is logged without the charge notice.** Before the client taps "Log the
+fault", the chatbot shows a notice that a call-out fee may be charged (the standard rate
+from `fee_schedules`) plus the cost of any spare parts. The server builds the notice text,
+not the model, so it is the same whether or not `ANTHROPIC_API_KEY` is set. `POST /faults`
+records the exact text and when it was shown, and refuses a report without it. The client
+does **not** agree a charge before dispatch. The fault is created, auto-assigned and
+announced to the admin in one transaction.
 
-**1 — A fault is not reported until the client has agreed the call-out charge.** The charge is
-the last step of reporting, not an errand for later. `POST /faults` creates the fault *and*
-prices it in the same request and hands back the quote with it, so the client's next screen is
-the amount and the warranty condition; their acceptance is what files the report. A fault left
-at `quoted` is an unfinished report, and the office is told nothing until the client accepts —
-an abandoned report must not page anyone. Reopening is reporting, so it ends the same way: the
-child fault comes back priced at nothing, bar any part, for the client to agree.
+**2. The invoice is what the technician wrote, and the admin sees all of it.** The
+technician sets the call-out fee (prefilled from the standard rate, or $0 on a reopened
+child fault), lists the parts and their costs, and decides whether warranty applies, giving
+a reason. There is no automatic warranty rule any more. Every issued invoice notifies the
+admin. Invoices are immutable: the admin voids and reissues, keeping both, and never
+edits one in place.
 
-Dispatch stays structurally impossible before that acceptance, not merely discouraged by the
-UI: `triaged` (where a technician starts work) is reachable only from `accepted`, `assigned`
-and `reopened`, and `accepted` has exactly one way in — `quoted`, by the client alone. Enforced
-server-side on every transition, inside a transaction, with the fault row locked, never in the
-client. Both properties are asserted against the `LEGAL` and `ROLE_PERMISSIONS` tables
-themselves in `tests/unit/test_states.py`, so an edit that widens either fails loudly.
-
-The fee comes from the fee schedule, never from the chatbot, so reporting ends with the charge
-whether or not `ANTHROPIC_API_KEY` is set. The office's `POST /faults/{id}/quote` remains for
-the two cases automatic pricing cannot cover: a fault the client declined, and one where
-pricing failed (no fee schedule in force, or an installation with no commissioning date).
-
-**2 — The workmanship warranty is void the moment a part is replaced.** Within 30 days of
-installation, a fault fixed with no part replaced is free. Replace a part and it becomes
-equipment failure: the client pays the call-out and the part. Nobody knows whether a part is
-needed until a technician looks, so **the warranty is never settled at quote time** — it is
-decided by the parts logged at close. The reason is recorded in full on every invoice, covered
-or not, so a disputed charge can be answered from the record.
+State machine (`domain/states.py`, asserted in `tests/unit/test_states.py`):
+`reported -> assigned -> in_progress -> closed -> reopened`, with `cancelled` reachable before
+`closed`. `assigned -> assigned` is the admin's override. Auto-assignment is the server's
+deterministic rule in `services/assignment.py` (capable, then least loaded), audited as the
+`system` actor, not a model call. Only the assigned technician starts and closes a fault.
+A client never closes one.
 
 ## Conventions
 
 - Type hints everywhere. `mypy --strict` on `src/zds/domain` at minimum.
 - `ruff` for lint and format. Line length 100.
 - All money as integer minor units (cents), in USD. Never floats. The currency lives on the
-  `fee_schedules` row and is pinned by the quote, so it travels with the amount rather than
-  being assumed at the edges — `money()` in `web/src/api/client.ts` only defaults to it.
+  `fee_schedules` row and is copied onto each invoice, so it travels with the amount rather
+  than being assumed at the edges. `money()` in `web/src/api/client.ts` only defaults to it.
 - All timestamps `timestamptz`, stored UTC, rendered in `Africa/Johannesburg`.
-- Dates driving the warranty (`installed_on`, resolution date) are `date`, not `timestamp` —
-  the 30-day window is counted in whole days.
+- `installed_on` is a `date`, not a `timestamp`, and is nullable (client-added systems may
+  not know it).
 - Domain errors are a distinct exception type (`zds.domain.errors.DomainError`), mapped to HTTP
   codes by one handler. Routers do not raise `HTTPException` for business-rule failures.
 - Access is scoped in the query, never in the UI. A guessed fault id returns 404 — not 403, and
@@ -60,11 +57,13 @@ or not, so a disputed charge can be answered from the record.
 - Do not work a fault that was reopened. Reopening creates a **child** fault
   (`reopened_from`, `parent_call_out_waived`) which carries the work and the waived
   call-out; the parent moves to `reopened` only to record that it happened and is
-  refused any further transition. One invoice per fault, always.
+  refused any further transition. One live invoice per fault (voided ones are kept).
 - Do not use `BackgroundTasks` for push delivery — it dies with the process.
-- Do not mutate or delete `fee_schedules` rows, or read "current" fees on an invoice. The quote
-  pins a version; the invoice reads the pinned version.
-- Do not resolve the warranty at quote time.
+- Do not mutate or delete `fee_schedules` rows. They are the standard rate the notice quotes
+  and the invoice form starts from.
+- Do not edit an issued invoice. Void and reissue.
+- Do not call the model on a request path other than the client's own chat stream. Job
+  cards are generated by the worker from the outbox, with a template fallback.
 - Do not filter access in the client. Scope it in the query.
 - Do not store session tokens in localStorage.
 - Do not provision a NAT Gateway or an ALB.

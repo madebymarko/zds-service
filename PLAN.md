@@ -1,6 +1,12 @@
 # ZDS Service — Build Plan
 
+> **Revision 2 (agreed 2026-12-22) replaces §0's two invariants and much of §3–§5 and §8.**
+> Read [Revision 2](#revision-2--the-zds-workflow) first; where it disagrees with anything
+> below, including the older amendments, Revision 2 wins.
+
 > **Amendments agreed after this spec was written.** Where the two disagree, these win.
+> (Amendment 1 is withdrawn by Revision 2: the client no longer agrees a charge before
+> dispatch.)
 >
 > 1. **Reporting ends with the charge.** The spec has the office quote a reported fault and
 >    the client accept it as a separate errand. Instead `POST /faults` prices the fault in the
@@ -11,6 +17,224 @@
 > 2. **Currency is USD**, not ZAR.
 > 3. **Reopening creates a child fault** (§5), and the parent is refused any further transition
 >    despite §4's state table allowing `reopened -> assigned/triaged`. One invoice per fault.
+
+---
+
+## Revision 2 — the ZDS workflow
+
+The owner's workflow, as agreed on 2026-12-22. It drops both of §0's invariants and adds
+installation reports, self-signup, automatic assignment, client confirmation, ratings and
+feedback, printable invoices and job cards.
+
+### R2.0 What changed and why
+
+| Before | Now | Decided by the owner |
+|---|---|---|
+| Client agrees the call-out charge before anyone is dispatched (Invariant 1) | Fault is logged, the admin is notified and a technician is assigned at once. The chatbot tells the client **before logging** that a call-out fee may be charged, plus the cost of any spare parts | "drop it but inform the client through the chatbot" |
+| Invoice computed from the pinned fee schedule and the 30-day warranty rule (Invariant 2) | **The technician writes the invoice**: call-out fee, parts and their costs, and whether warranty applies. Every invoice is visible to the admin | "tech sets fee too and these invoices are seen by admin" |
+| Warranty decided automatically from installation age and parts count | Warranty is the **technician's call** at invoicing, with a written reason | "lets drop the warranty. this can be determined by the tech" |
+| Office closes the job after the technician resolves it | **The technician closes the job** by submitting the resolution report and invoice. The client is then asked whether it was fixed; "no" reopens it | "Tech closes" |
+
+`domain/warranty.py` and the automatic invoice calculation are retired. The fee schedule
+stays, append-only, as the **standard rate**: the chatbot quotes it in its notice, and the
+technician's invoice form starts from it. The technician can change it.
+
+### R2.1 The new rules
+
+These replace §0. They are what the tests protect.
+
+**Rule 1: no fault is logged without the charge notice.** The report the client files
+records the exact notice text they were shown (`faults.charge_notice_text`) and when
+(`charge_notice_shown_at`). `POST /faults` refuses a report without it. The notice reads, for
+example: *"A call-out fee may be charged (standard rate $45.00), plus the cost of any spare
+parts installed. The technician confirms the final amount on the invoice."* It is
+built by the server from the fee schedule, never written by the model, so it is the same
+with or without `ANTHROPIC_API_KEY`.
+
+**Rule 2: the invoice is what the technician wrote, and the admin sees all of it.** Every
+invoice records who wrote it, the call-out amount, each part and its cost, whether warranty
+was applied, and the technician's reason (required when warranty is applied or the call-out
+differs from the standard rate). Every issued invoice notifies the admin in real time.
+Invoices are immutable once issued. The admin can **void and reissue**, which keeps the voided
+one, but never edit one in place.
+
+Unchanged from before: state changes only in `services/transitions.py`, with the row locked,
+an audit row per transition and outbox rows in the same transaction. Access is scoped in the
+query, and a guessed id returns 404. One invoice per fault (voided ones excepted). Reopening
+creates a child fault.
+
+### R2.2 State machine (replaces §4)
+
+```
+reported  -> assigned, cancelled            system (auto-assign) or admin
+assigned  -> assigned, in_progress, cancelled   admin reassigns; technician starts
+in_progress -> closed, cancelled            technician closes with report + invoice
+closed    -> reopened                       client ("not fixed") or admin
+reopened  -> (nothing; the child fault carries the work)
+cancelled -> (nothing)
+```
+
+`quoted`, `accepted`, `declined`, `triaged` and `resolved` leave the state machine. The
+Postgres enum keeps the old labels, because removing enum values is a table rewrite. The
+migration moves any live faults to the nearest new state, and `LEGAL` no longer reaches
+the old ones. `assigned -> assigned` is the admin override: it writes an audit row naming
+the old and new technician.
+
+Roles:
+- **Client:** reports (creating at `reported`), reopens a closed fault of their own. Never
+  closes.
+- **Admin** (the `office` role, renamed in the UI): assigns, reassigns, cancels, reopens,
+  voids and reissues invoices.
+- **Technician:** starts and closes faults assigned to them, and only those.
+- **System:** the actor for auto-assignment. Audited as `actor_role = system`.
+
+### R2.3 Reporting a fault
+
+1. A client without an account signs up (R2.6). A client with one signs in.
+2. They pick the site and system (CCTV, gate motor, intercom or alarm) and describe the
+   problem to the chatbot, which walks through the safe checks in
+   `chat/knowledge/troubleshooting.md` for that system.
+3. If the checks don't fix it, the chatbot shows the charge notice (Rule 1). The client
+   taps "Log the fault".
+4. In the same transaction: the fault is created, a technician is chosen (R2.4), the fault
+   moves to `assigned`, and outbox rows go to the admin ("new fault, assigned to X") and the
+   technician ("new job").
+5. If no capable technician is active, the fault stays `reported` and the admin is told
+   "new fault, **unassigned**".
+
+Without `ANTHROPIC_API_KEY` the chat step is a static checklist rendered from the same
+knowledge file, and the admin classifies the fault. Everything else is identical.
+
+The knowledge file has **no intercom section**. Until ZDS supplies intercom tips, an
+intercom report skips straight to the notice.
+
+### R2.4 Assignment
+
+"The chatbot assigns" means the server assigns as part of logging the fault, using
+`services/assignment.py`: capable first (`technician_skills`), then least-loaded (open
+faults in `assigned` / `in_progress`), and ties broken by name. The model does not choose. A
+deterministic rule is faster, costs nothing per fault, and works without an API key. The
+admin can override at any time before `closed`. Both the old and the new technician are
+notified.
+
+### R2.5 Working and closing a job
+
+The technician taps **Start** (`assigned -> in_progress`, stamping `started_at`), then
+**Close job**, which submits in one request:
+
+- **Resolution report**: fault as found, how it was resolved, spare parts installed.
+- **Time spent**: minutes, prefilled from `started_at` to now, and editable.
+- **Invoice**: call-out fee (prefilled from the standard rate, or $0 on a reopened child),
+  each part with its cost, warranty applied yes/no, and reason.
+
+This moves the fault to `closed`, writes `fault_reports` and `invoices` and the invoice
+lines, and puts outbox rows in for the admin ("job closed, invoice $X"), the client
+("invoice ready, was it fixed?") and the job-card generator (R2.8).
+
+**Printable invoice.** `GET /invoices/{id}` renders as a print-styled page. "Download PDF"
+uses the browser's print-to-PDF. No PDF library on the server. Clients, the
+technician who wrote it, and the admin can all open it, scoped in the query as usual.
+
+### R2.6 Accounts, sites and installations
+
+**Self-signup.** `POST /auth/signup` takes the client's name, email and phone, and sends a
+sign-in code (same OTP flow, same rate limits, and it still never reveals whether an email
+exists). On first verify it creates the `clients` row and a `client`-role user. The client
+then adds sites (name, address) and the systems at each site. Their `installed_on` is
+optional, since it no longer drives anything automatic. Self-added installations are marked
+`source = client`.
+
+**Installation report** (technician). A technician who has finished an install files a
+report: the client (existing, found by email, or new), the site, the systems installed
+(`source = zds`, `installed_on` = the report date), the work done and the time spent. If the
+client is new, this **enrolls** them: it creates the client and user and emails an invitation
+to sign in. Filing notifies the admin and queues a job card.
+
+### R2.7 Confirmation, ratings and feedback
+
+After an installation report or a fault closure, the client is asked, in the app and by
+push:
+- for a fault: **"Was the fault resolved?"** Yes or No. No reopens it as a child fault
+  (call-out prefilled at $0 on the child's invoice) and alerts the admin.
+- a **rating** of 1–5 and optional written feedback.
+
+One `feedback` row per (client, subject), where the subject is a fault or an installation
+report. Every submission notifies the admin in real time. The admin has a feedback list with
+ratings, filterable by technician and system type.
+
+### R2.8 Job cards
+
+A job card is a short summary of one installation report or one fault report: what was
+done, time spent, parts used, and the outcome. It goes to the admin.
+
+- The **worker** generates it from an outbox row (`kind = job_card`), never the request
+  handler, so closing a job never waits on the model.
+- With `ANTHROPIC_API_KEY`, Claude (`CHAT_MODEL`) writes the summary from the report's
+  stored fields. Without one, or if the call fails after retries, a plain template fills it
+  from the same fields. A job card always arrives.
+- Stored in `job_cards` (subject, technician, minutes, parts, summary text, generator =
+  `model` or `template`). The admin sees a list and a weekly view per technician.
+
+### R2.9 Data model additions
+
+- `faults`: `charge_notice_text`, `charge_notice_shown_at`, `started_at`.
+- `installations`: `installed_on` becomes nullable; add `source` (`zds` | `client`).
+- `installation_reports`: `technician_id`, `client_id`, `site_id`, `work_done`,
+  `minutes_spent`, `filed_at`, and links to the installations it created.
+- `fault_reports`: `fault_id` (unique), `technician_id`, `found`, `resolution`,
+  `minutes_spent`, `filed_at`.
+- `invoices`: add `written_by`, `voided_at`, `voided_by`, `void_reason`, `replaces_id`.
+  `warranty_applied` and `reason_text` are now entered by the technician. The unique
+  constraint on `fault_id` becomes partial: unique where `voided_at IS NULL`.
+- `invoice_lines`: `invoice_id`, `kind` (`call_out` | `part`), `description`, `amount`.
+  These replace `parts_replaced` for new work. The old table is kept read-only for history.
+- `feedback`: `client_id`, `subject_kind`, `subject_id`, `resolved` (nullable bool, faults
+  only), `rating` (1–5), `comment`, `submitted_at`. Unique on (`subject_kind`, `subject_id`).
+- `job_cards`: `subject_kind`, `subject_id`, `technician_id`, `minutes_spent`,
+  `summary`, `generator`, `generated_at`.
+- `quotes` is no longer written. It is kept for history.
+
+### R2.10 Speed and scale
+
+The stack in §1 stands. One `t4g.small` with Postgres comfortably serves a single
+installer's clients and staff. The things that keep it fast are already rules: no model
+call on a request path except the client's own chat stream, push and job cards in the
+worker, and SSE over `LISTEN`/`NOTIFY` with no broker. Add the indexes the new lists need
+(feedback by technician, job cards by technician and week, invoices by `written_by`).
+
+### R2.11 Build phases (after Phase 8)
+
+Each phase ends with unit and integration tests green, and `npm run typecheck && build`.
+
+- **Phase 9: rules and state machine.** New `LEGAL`/`ROLE_PERMISSIONS` and tests, the
+  migration that moves live faults to the new states, the charge notice on `POST /faults`,
+  and removal of the quote step from the client UI.
+- **Phase 10: auto-assignment.** Assignment inside the report transaction, the admin
+  override, and notifications to the admin and to the old and new technician.
+- **Phase 11: closing a job.** Fault report, time spent, technician-written invoice with
+  lines, admin notification, void and reissue, and the print view.
+- **Phase 12: confirmation and feedback.** "Was it fixed?", reopen on No, ratings, and the
+  admin feedback list.
+- **Phase 13: self-signup and sites.** Signup, adding sites and systems.
+- **Phase 14: installation reports.** Filing, enrolling a new client, the invitation
+  email, and feedback on installations.
+- **Phase 15: job cards.** Worker generation with Claude and the template fallback, and the
+  admin views.
+
+Required integration tests replacing §10's warranty and quote tests:
+- `POST /faults` without the charge notice is refused, and with it the fault lands
+  `assigned` to the least-loaded capable technician, with outbox rows for admin and tech.
+- No capable technician: the fault stays `reported`, and the admin is told it is unassigned.
+- Admin override writes an audit row and notifies both technicians.
+- A technician cannot start or close a fault not assigned to them (404).
+- A client cannot close their own fault.
+- Closing without a report or invoice is refused. Closing writes exactly one live invoice
+  and notifies the admin.
+- An issued invoice cannot be edited. Void and reissue keeps both.
+- "Not fixed" creates a child fault with the call-out prefilled at $0.
+- A client cannot rate another client's fault (404) or rate the same subject twice.
+- A job card is produced with and without `ANTHROPIC_API_KEY`.
+- Two concurrent closes produce one state change and one invoice.
 
 A mobile-first PWA for ZDS. Clients report faults on CCTV, gate, intercom or alarm
 installations, agree the call-out charge before anyone is dispatched, and see the invoice
