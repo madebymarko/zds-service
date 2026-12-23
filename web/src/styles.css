@@ -249,3 +249,14 @@ label.check input { width: 22px; min-height: 22px; height: 22px; margin: 0; }
 .stars { color: #f59e0b; letter-spacing: 1px; }
 .stars .off { color: var(--line); }
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+
+/* Phase 13–15: sites, systems, installations, job cards. */
+.systems { display: grid; gap: 10px; margin: 8px 0 4px; }
+ul.plain { list-style: none; padding: 0; margin: 8px 0; }
+ul.plain li { padding: 4px 0; }
+.site + .site { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.card-text { white-space: pre-wrap; margin: 8px 0 0; }
+.week { width: 100%; border-collapse: collapse; font-size: 15px; }
+.week th, .week td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.week td.n, .week th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 4px; }

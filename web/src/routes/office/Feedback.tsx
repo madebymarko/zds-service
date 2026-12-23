@@ -76,12 +76,21 @@ export function OfficeFeedback() {
       ) : (
         <Card flush>
           {data.items.map((item) => (
-            <Link className="row" key={item.id} to={`/faults/${item.subject_id}`}>
+            <Link
+              className="row"
+              key={item.id}
+              to={
+                item.subject_kind === "installation"
+                  ? `/installations/${item.subject_id}`
+                  : `/faults/${item.subject_id}`
+              }
+            >
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
                 <span className="title">{item.client_name}</span>
                 <Stars rating={item.rating} />
               </div>
               <div className="meta">
+                {item.subject_kind === "installation" ? "Installation · " : ""}
                 {item.resolved === false ? "Not fixed · " : ""}
                 {item.system_kind ?? "—"} · {item.technician_name ?? "no technician"} ·{" "}
                 {when(item.submitted_at)}

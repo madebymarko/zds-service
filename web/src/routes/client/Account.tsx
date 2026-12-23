@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { Card, Note } from "../../components/bits";
 import { useSession } from "../../session";
+import { ClientSites } from "./Sites";
 
 const isIos = () =>
   /iphone|ipad|ipod/i.test(navigator.userAgent) ||
@@ -96,6 +97,8 @@ export function Account() {
       <h2>Your account</h2>
       <p className="lede">{me?.email}</p>
 
+      <ClientSites />
+
       <Card>
         <h3>Install ZDS on this phone</h3>
         {installed ? (
@@ -150,9 +153,9 @@ export function Account() {
           </Note>
         ) : permission === "granted" ? (
           <Note tone="good">
-            Notifications are on for this device. We will tell you when your charge is
-            ready to approve, when a technician is on the way, and when your invoice is
-            issued.
+            Notifications are on for this device. We will tell you when a technician
+            is assigned, when your fault is resolved and the invoice is ready, and when
+            an installation is finished.
           </Note>
         ) : ios && !installed ? (
           <Note tone="warn">
@@ -162,8 +165,8 @@ export function Account() {
         ) : (
           <>
             <p className="muted">
-              We will only notify you about your own faults: your charge to approve, a
-              technician on the way, and your invoice.
+              We will only notify you about your own work: a technician assigned, a
+              fault resolved and its invoice, and a finished installation.
             </p>
             <div className="actions">
               <button onClick={() => void enableNotifications()} disabled={busy}>

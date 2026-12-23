@@ -2,13 +2,14 @@ import { useState } from "react";
 import { ApiError, api } from "../api/client";
 import { Card, Note } from "../components/bits";
 import { useSession } from "../session";
+import { SignUpForm } from "./SignUp";
 
 /** Email one-time code. There is no password to forget, or to leak. */
 export function SignIn() {
   const { refresh } = useSession();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [stage, setStage] = useState<"email" | "code">("email");
+  const [stage, setStage] = useState<"email" | "code" | "signup">("email");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -51,6 +52,15 @@ export function SignIn() {
         Report a fault on your CCTV, gate, intercom or alarm installation.
       </p>
 
+      {stage === "signup" ? (
+        <SignUpForm
+          onSent={(address) => {
+            setEmail(address);
+            setStage("code");
+          }}
+          onCancel={() => setStage("email")}
+        />
+      ) : (
       <Card>
         {stage === "email" ? (
           <form onSubmit={sendCode}>
@@ -74,6 +84,11 @@ export function SignIn() {
             <p className="muted" style={{ marginTop: 12 }}>
               We email you a six-digit code. There is no password.
             </p>
+            <div className="actions">
+              <button type="button" className="quiet" onClick={() => setStage("signup")}>
+                New to ZDS? Create an account
+              </button>
+            </div>
           </form>
         ) : (
           <form onSubmit={verify}>
@@ -115,6 +130,7 @@ export function SignIn() {
 
         {problem ? <Note tone="bad">{problem}</Note> : null}
       </Card>
+      )}
     </main>
   );
 }

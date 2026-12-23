@@ -8,14 +8,8 @@ import {
   type ChatTurn,
   type InstallationOut,
 } from "../../api/client";
-import { Card, Loading, Note } from "../../components/bits";
+import { Card, KIND_WORDS, Loading, Note } from "../../components/bits";
 
-const KIND_WORDS: Record<string, string> = {
-  cctv: "CCTV",
-  gate: "Gate",
-  intercom: "Intercom",
-  alarm: "Alarm",
-};
 
 /**
  * Logging a fault, in three steps: which system, what is happening (with the
@@ -62,6 +56,23 @@ export function ReportFault() {
   }, [turns, streaming]);
 
   if (!installations) return <Loading what="Fetching your installations" />;
+
+  if (!chosen && installations.length === 0) {
+    return (
+      <>
+        <h2>Report a fault</h2>
+        <Card>
+          <p className="muted" style={{ marginTop: 0 }}>
+            You have no systems on your account yet. Add the CCTV, gate motor,
+            intercom or alarm system at your site, then report the fault here.
+          </p>
+          <div className="actions">
+            <button onClick={() => navigate("/account")}>Add my systems</button>
+          </div>
+        </Card>
+      </>
+    );
+  }
 
   if (!chosen) {
     return (

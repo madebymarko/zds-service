@@ -57,6 +57,8 @@ class JobFacts:
     parts: list[Part] = field(default_factory=list)
     total: str | None = None
     """Faults: the invoice total, already formatted with its currency."""
+    currency: str = "USD"
+    """The invoice's currency, which the part amounts are in."""
     return_visit: bool = False
     enrolled_client: bool = False
 

@@ -80,7 +80,9 @@ async def _fault_facts(
     )
     parts: list[Part] = []
     total = None
+    currency = "USD"
     if invoice is not None:
+        currency = invoice.currency
         total = format_money(invoice.total, invoice.currency)
         lines = await session.scalars(
             select(InvoiceLine)
@@ -100,6 +102,7 @@ async def _fault_facts(
         work_done=report.resolution,
         parts=parts,
         total=total,
+        currency=currency,
         return_visit=fault.reopened_from is not None,
     )
     return facts, report.technician_id, client.id
@@ -175,7 +178,10 @@ async def write(
             client_id=client_id,
             work_date=facts.work_date,
             minutes_spent=facts.minutes_spent,
-            parts=[{"description": p.description, "amount": p.amount} for p in facts.parts],
+            parts=[
+                {"description": p.description, "amount": p.amount, "currency": facts.currency}
+                for p in facts.parts
+            ],
             summary=summary or template_summary(facts),
             generator=generator,
             model=model,

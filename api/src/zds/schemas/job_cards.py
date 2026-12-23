@@ -13,6 +13,7 @@ from zds.schemas.common import ApiModel
 class JobCardPart(BaseModel):
     description: str
     amount: int
+    currency: str = "USD"
 
 
 class JobCardOut(ApiModel):

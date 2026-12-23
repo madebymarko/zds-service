@@ -54,7 +54,7 @@ class JobCard(Base):
     """The day the work was done, in the business's timezone. The weekly view groups on it."""
     minutes_spent: Mapped[int] = mapped_column(Integer, nullable=False)
     parts: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
-    """``[{"description": ..., "amount": cents}]``."""
+    """``[{"description": ..., "amount": cents, "currency": "USD"}]``."""
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     generator: Mapped[str] = mapped_column(String(16), nullable=False)
     model: Mapped[str | None] = mapped_column(String(64))

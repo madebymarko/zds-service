@@ -67,7 +67,9 @@ class TestWriting:
         assert card["subject_kind"] == "fault"
         assert card["generator"] == "template"
         assert card["model"] is None
-        assert card["parts"] == [{"description": "Gate motor capacitor", "amount": 12_500}]
+        assert card["parts"] == [
+            {"description": "Gate motor capacitor", "amount": 12_500, "currency": "USD"}
+        ]
         assert "Replaced the capacitor" in card["summary"]
         assert "Time on the job: 50 min." in card["summary"]
 

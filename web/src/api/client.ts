@@ -29,6 +29,16 @@ export type FeedbackOut = Schemas["FeedbackOut"];
 export type FeedbackListOut = Schemas["FeedbackListOut"];
 export type FeedbackListItem = Schemas["FeedbackListItem"];
 export type ChatStatusOut = Schemas["ChatStatusOut"];
+export type SignUpIn = Schemas["SignUpIn"];
+export type SiteIn = Schemas["SiteIn"];
+export type SiteOut = Schemas["SiteOut"];
+export type SystemOut = Schemas["SystemOut"];
+export type Kind = SystemOut["kind"];
+export type InstallationReportIn = Schemas["InstallationReportIn"];
+export type InstallationReportOut = Schemas["InstallationReportOut"];
+export type ClientSummaryOut = Schemas["ClientSummaryOut"];
+export type JobCardOut = Schemas["JobCardOut"];
+export type WeekOut = Schemas["WeekOut"];
 export type ClassifyOut = Schemas["ClassifyOut"];
 export type State = FaultOut["state"];
 export type Role = Me["role"];
@@ -86,6 +96,9 @@ export const api = {
     verify: (email: string, code: string) =>
       post<Me>("/auth/verify", { email, code }),
     me: () => get<Me>("/auth/me"),
+    /** Says the same whether or not the address already has an account. */
+    signUp: (body: SignUpIn) =>
+      post<{ sent: boolean; message: string }>("/auth/signup", body),
     signOut: () => post<{ ok: boolean }>("/auth/sign-out"),
   },
   faults: {
@@ -141,6 +154,26 @@ export const api = {
     reissue: (invoiceId: string, void_reason: string, invoice: InvoiceDraftIn) =>
       post<InvoiceOut>(`/invoices/${invoiceId}/reissue`, { void_reason, invoice }),
     markPaid: (invoiceId: string) => post<InvoiceOut>(`/invoices/${invoiceId}/paid`),
+  },
+  sites: {
+    list: (clientId?: string) =>
+      get<SiteOut[]>(`/sites${clientId ? `?client_id=${clientId}` : ""}`),
+    add: (body: SiteIn) => post<SiteOut>("/sites", body),
+    addSystems: (siteId: string, systems: Kind[]) =>
+      post<SiteOut>(`/sites/${siteId}/systems`, { systems }),
+  },
+  installations: {
+    clients: () => get<ClientSummaryOut[]>("/clients"),
+    file: (body: InstallationReportIn) =>
+      post<InstallationReportOut>("/installation-reports", body),
+    list: () => get<InstallationReportOut[]>("/installation-reports"),
+    get: (id: string) => get<InstallationReportOut>(`/installation-reports/${id}`),
+    rate: (id: string, rating: number, comment: string | null) =>
+      post<FeedbackOut>(`/installation-reports/${id}/feedback`, { rating, comment }),
+  },
+  jobCards: {
+    list: () => get<JobCardOut[]>("/job-cards"),
+    week: (of?: string) => get<WeekOut>(`/job-cards/week${of ? `?of=${of}` : ""}`),
   },
   feedback: {
     give: (faultId: string, body: FaultFeedbackIn) =>

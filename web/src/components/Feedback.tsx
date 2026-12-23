@@ -12,6 +12,26 @@ export function Stars({ rating }: { rating: number }) {
   );
 }
 
+/** One to five stars, as buttons. */
+export function RateInput({ rating, onChange }: { rating: number; onChange: (n: number) => void }) {
+  return (
+    <div className="rate" role="radiogroup" aria-label="Rating">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          role="radio"
+          aria-checked={rating === n}
+          aria-label={`${n} out of 5`}
+          className={n <= rating ? "on" : ""}
+          onClick={() => onChange(n)}
+        >
+          ★
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** What the client said. Read-only: the client's own, or for the admin. */
 export function FeedbackShown({ feedback }: { feedback: FeedbackOut }) {
   return (
@@ -150,20 +170,7 @@ export function FeedbackAsk({ faultId, onGiven }: { faultId: string; onGiven: ()
       {resolved !== null ? (
         <>
           <label>How was the work?</label>
-          <div className="rate" role="radiogroup" aria-label="Rating">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                role="radio"
-                aria-checked={rating === n}
-                aria-label={`${n} out of 5`}
-                className={n <= rating ? "on" : ""}
-                onClick={() => setRating(n)}
-              >
-                ★
-              </button>
-            ))}
-          </div>
+          <RateInput rating={rating} onChange={setRating} />
           <label htmlFor="comment">Anything to add? (optional)</label>
           <textarea
             id="comment"

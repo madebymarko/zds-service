@@ -13,6 +13,10 @@ import { OfficeFeedback } from "./routes/office/Feedback";
 import { TechJobs } from "./routes/tech/Jobs";
 import { TechJob } from "./routes/tech/Job";
 import { InvoicePage } from "./routes/Invoice";
+import { InstallationPage } from "./routes/Installation";
+import { Installations } from "./routes/Installations";
+import { JobCards } from "./routes/JobCards";
+import { TechInstall } from "./routes/tech/Install";
 
 /** The three role-gated areas. The server scopes the data; this only routes. */
 function Areas() {
@@ -33,6 +37,9 @@ function Areas() {
             <Route path="/invoices" element={<OfficeInvoices />} />
             <Route path="/invoices/:id" element={<InvoicePage />} />
             <Route path="/feedback" element={<OfficeFeedback />} />
+            <Route path="/installations" element={<Installations />} />
+            <Route path="/installations/:id" element={<InstallationPage />} />
+            <Route path="/job-cards" element={<JobCards />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -41,6 +48,8 @@ function Areas() {
             { to: "/", label: "Board" },
             { to: "/invoices", label: "Invoices" },
             { to: "/feedback", label: "Feedback" },
+            { to: "/installations", label: "Installs" },
+            { to: "/job-cards", label: "Job cards" },
           ]}
           at={location.pathname}
         />
@@ -56,9 +65,22 @@ function Areas() {
             <Route path="/" element={<TechJobs />} />
             <Route path="/faults/:id" element={<TechJob />} />
             <Route path="/invoices/:id" element={<InvoicePage />} />
+            <Route path="/install" element={<TechInstall />} />
+            <Route path="/installations" element={<Installations />} />
+            <Route path="/installations/:id" element={<InstallationPage />} />
+            <Route path="/job-cards" element={<JobCards />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
+        <Tabs
+          items={[
+            { to: "/", label: "Jobs" },
+            { to: "/install", label: "Install" },
+            { to: "/installations", label: "Reports" },
+            { to: "/job-cards", label: "Job cards" },
+          ]}
+          at={location.pathname}
+        />
       </>
     );
   }
@@ -72,6 +94,7 @@ function Areas() {
           <Route path="/faults/:id" element={<ClientFault />} />
           <Route path="/invoices/:id" element={<InvoicePage />} />
           <Route path="/account" element={<Account />} />
+          <Route path="/installations/:id" element={<InstallationPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Shell>
@@ -148,7 +171,7 @@ function Tabs({
           key={item.to}
           to={item.to}
           className={
-            item.to === "/" ? (at === "/" ? "on" : "") : at.startsWith(item.to) ? "on" : ""
+            item.to === "/" ? (at === "/" ? "on" : "") : at === item.to || at.startsWith(`${item.to}/`) ? "on" : ""
           }
         >
           {item.label}

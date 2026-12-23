@@ -240,10 +240,27 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   The client app reopens through feedback only. `POST /faults/{id}/reopen` still accepts
   a client or the admin, so a reopen without feedback is possible through the API.
 - **Phase 13: self-signup and sites.** Signup, adding sites and systems.
+  *Done.* `POST /auth/signup` answers the same for a known address (which just gets a
+  sign-in code, nothing created) and counts against the per-IP code limit.
+  `installed_on` is nullable on sites and installations; `installations.source` says who
+  added a system (`zds` or `client`). A site cannot list the same kind twice.
 - **Phase 14: installation reports.** Filing, enrolling a new client, the invitation
   email, and feedback on installations.
+  *Done.* One transaction creates the client and user (if new), the site (if new), the
+  systems and the report; the invitation (console driver) goes after commit. A system
+  the client listed themselves is **taken over** by the report (becomes `zds`, gets the
+  date) rather than duplicated; one ZDS already installed is refused. An address that
+  already has an account is refused, so the technician picks the existing client.
 - **Phase 15: job cards.** Worker generation with Claude and the template fallback, and the
   admin views.
+  *Done.* Closing a job or filing an installation adds a `job_card` outbox row with no
+  target user (`target_user_id` is nullable only for that kind, by a check constraint).
+  The worker runs a second loop for these, one row at a time, so a model call never
+  delays a push. `JOB_CARD_MODEL` (default `claude-opus-5-5`, low effort, server-side
+  refusal fallbacks) writes the text and is told not to state money or time; the card
+  shows those from the database. No key, an API error, a timeout, a refusal or a reply
+  naming money falls back to the template. Writing is idempotent per subject. The admin
+  is notified; `/job-cards/week` gives per-technician totals.
 
 Required integration tests replacing §10's warranty and quote tests:
 - `POST /faults` without the charge notice is refused, and with it the fault lands

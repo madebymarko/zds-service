@@ -50,6 +50,16 @@ export const CLIENT_EVENT_WORDS: Record<State, string> = {
   cancelled: "Cancelled",
 };
 
+/** The four systems ZDS installs, in the order the app lists them. */
+export const KINDS = ["cctv", "gate", "intercom", "alarm"] as const;
+
+export const KIND_WORDS: Record<string, string> = {
+  cctv: "CCTV",
+  gate: "Gate motor",
+  intercom: "Intercom",
+  alarm: "Alarm system",
+};
+
 export function Pill({ state }: { state: State }) {
   return <span className={`pill ${state}`}>{STATE_WORDS[state].toLowerCase()}</span>;
 }

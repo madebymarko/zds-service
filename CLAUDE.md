@@ -83,15 +83,16 @@ API Gateway, ALB or NAT Gateway.
 
 ```
 api/src/zds/
-  domain/      states · notice · pricing · invoicing · classification  ← pure, no I/O
+  domain/      states · notice · pricing · invoicing · classification · job_card  ← pure, no I/O
   models/      SQLAlchemy models
   schemas/     Pydantic request/response models
   services/    transitions (the ONLY place faults change state) · outbox · assignment · charges
-               · jobs · feedback
-  routers/     auth · faults · jobs · invoices · feedback · chat · events (SSE) · push
+               · jobs · feedback · accounts · installations · job_cards
+  routers/     auth · faults · jobs · invoices · feedback · sites · installations · job_cards
+               · chat · events (SSE) · push
   auth/        OTP issue/verify · session cookie · role deps
   chat/        Anthropic client, troubleshooting knowledge, classification
-worker/        outbox drain loop
+worker/        outbox drain loop (push) and the job card loop
 web/           Vite PWA: client · office · tech
 infra/         terraform · compose
 ```
