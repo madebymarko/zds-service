@@ -21,7 +21,7 @@ export function TechJobs() {
   return (
     <>
       <h2>Your jobs</h2>
-      <p className="lede">Oldest first. Every one of these has an approved charge.</p>
+      <p className="lede">Oldest first. Each one was assigned to you because you have the skill for it.</p>
 
       {jobs.length === 0 ? (
         <Card>

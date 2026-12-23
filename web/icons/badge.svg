@@ -1,0 +1,9 @@
+<!-- Android status-bar badge: only the alpha channel is used, so white on clear. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <g transform="translate(256 256) scale(1.12) translate(-256 -256)">
+    <path d="M256 92l132 58v112c0 84-56 136-132 158-76-22-132-74-132-158V150z"
+          fill="none" stroke="#fff" stroke-width="34" stroke-linejoin="round"/>
+    <path d="M196 258l42 44 84-92" fill="none" stroke="#fff" stroke-width="40"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

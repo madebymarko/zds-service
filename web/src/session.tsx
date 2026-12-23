@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { ApiError, api, type Me } from "./api/client";
+import { forgetPush, syncPush } from "./push";
 
 interface SessionValue {
   me: Me | null;
@@ -55,6 +56,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    // While the session cookie is still valid, so the server accepts it.
+    await forgetPush();
     await api.auth.signOut();
     setMe(null);
   }, []);
@@ -62,6 +65,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Each time someone is signed in, re-register this device's push
+  // subscription for them (it never prompts).
+  useEffect(() => {
+    if (me) void syncPush();
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <SessionContext.Provider value={{ me, loading, offline, refresh, signOut }}>

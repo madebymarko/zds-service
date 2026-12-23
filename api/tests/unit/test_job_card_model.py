@@ -30,7 +30,8 @@ FACTS = JobFacts(
 
 
 def settings(key: str | None = "test-key") -> Settings:
-    return Settings(database_url="postgresql+asyncpg://x/y", anthropic_api_key=key)
+    # _env_file=None: the developer's .env (a different JOB_CARD_MODEL, say) must not leak in.
+    return Settings(_env_file=None, database_url="postgresql+asyncpg://x/y", anthropic_api_key=key)
 
 
 class FakeClient:

@@ -308,3 +308,17 @@ class TestNotificationBody:
         assert {"invoice.voided", "invoice.reissued"} <= kinds
         assert "feedback.received" in kinds
         assert kinds <= set(worker.TITLES), f"missing text for {kinds - set(worker.TITLES)}"
+
+
+def test_a_push_is_sent_urgent_with_a_topic(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Urgency: high, so Android delivers at once even when idle; Topic collapses repeats."""
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(worker, "webpush", lambda **kwargs: seen.update(kwargs))
+    endpoint = worker.Endpoint(id="1", endpoint="https://push.example/x", p256dh="p", auth="a")
+    message_id = str(uuid.uuid4())
+
+    worker.send_one(endpoint, '{"title": "t"}', message_id, worker_settings())
+
+    assert seen["headers"] == {"Topic": message_id[:32], "Urgency": "high"}
+    assert seen["ttl"] == 86400
+    assert seen["subscription_info"]["endpoint"] == "https://push.example/x"

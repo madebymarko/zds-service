@@ -111,7 +111,7 @@ uv run alembic upgrade head               # or `downgrade base` to start over
 uv run pytest tests/unit                  # no database needed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src/zds/domain
-DATABASE_URL=... uv run pytest tests/integration
+DATABASE_URL=postgresql+asyncpg://zds:zds@localhost:5432/zds_test uv run pytest tests/integration
 uv run python -m zds.seed                 # idempotent
 uv run python -m zds.vapid                # a VAPID key pair for Web Push
 
@@ -131,9 +131,10 @@ in the terminal rather than in `docker logs`. Compose is for Postgres, for the w
 you are not running it under `uv`, and for checking the whole thing runs in containers
 before a deploy. Both read the same database, so don't run two APIs on :8000 at once.
 
-The integration tests TRUNCATE the fault tables, so they wipe anything you reported
-by hand in the dev database, along with every installation report and the systems it
-installed. Seed data (clients, sites, users, fees) survives.
+The integration tests TRUNCATE the fault tables and delete every installation report,
+so **run them against `zds_test`, never the dev database `zds`**. Create it once:
+`docker compose -f infra/compose/docker-compose.yml exec db createdb -U zds zds_test`,
+then `DATABASE_URL=...zds_test uv run alembic upgrade head && ... python -m zds.seed`.
 `fee_schedules` is append-only, so changing the seeded fee or its currency means
 `alembic downgrade base && alembic upgrade head && python -m zds.seed`, not an UPDATE.
 

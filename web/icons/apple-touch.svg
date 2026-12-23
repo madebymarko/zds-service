@@ -1,0 +1,10 @@
+<!-- Square and opaque: iOS rounds the corners itself, and fills transparency black. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0f172a"/>
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M256 92l132 58v112c0 84-56 136-132 158-76-22-132-74-132-158V150z"
+          fill="none" stroke="#60a5fa" stroke-width="26" stroke-linejoin="round"/>
+    <path d="M196 258l42 44 84-92" fill="none" stroke="#60a5fa" stroke-width="30"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

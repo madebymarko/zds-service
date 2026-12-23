@@ -56,7 +56,9 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(payload.title ?? "ZDS", {
       body: payload.body ?? "There is an update on your fault.",
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      // Android draws the badge in the status bar as a single-colour mask, so
+      // it must be a white shape on transparency, not the full-colour icon.
+      badge: "/badge-96.png",
       // The outbox row id. Delivery is at-least-once, so a repeat of the same
       // notification replaces this one instead of stacking a second.
       tag: payload.tag,
@@ -87,3 +89,34 @@ self.addEventListener("notificationclick", (event) => {
     })(),
   );
 });
+
+/**
+ * The browser replaced or expired the subscription (Chrome and Firefox do this;
+ * iOS does not). Re-subscribe with the same server key and tell the server, so
+ * pushes keep arriving without the person opening the app. The session cookie
+ * goes with the request. If this fails, the app re-syncs on its next launch.
+ */
+interface SubscriptionChangeEvent extends ExtendableEvent {
+  readonly oldSubscription: PushSubscription | null;
+  readonly newSubscription: PushSubscription | null;
+}
+
+self.addEventListener("pushsubscriptionchange", ((event: SubscriptionChangeEvent) => {
+  event.waitUntil(
+    (async () => {
+      const subscription =
+        event.newSubscription ??
+        (await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: event.oldSubscription?.options.applicationServerKey ?? undefined,
+        }));
+      const body = JSON.stringify(subscription.toJSON());
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+    })().catch(() => undefined),
+  );
+}) as EventListener);

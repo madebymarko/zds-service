@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "api:types": "openapi-typescript http://localhost:8000/openapi.json -o src/api/generated/schema.d.ts"
+    "api:types": "openapi-typescript http://localhost:8000/openapi.json -o src/api/generated/schema.d.ts",
+    "icons": "rsvg-convert -w 192 -h 192 public/icon.svg -o public/icon-192.png && rsvg-convert -w 512 -h 512 public/icon.svg -o public/icon-512.png && rsvg-convert -w 512 -h 512 icons/maskable.svg -o public/icon-maskable-512.png && rsvg-convert -w 180 -h 180 icons/apple-touch.svg -o public/apple-touch-icon.png && rsvg-convert -w 96 -h 96 icons/badge.svg -o public/badge-96.png"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -27,6 +27,8 @@ export default defineConfig({
       injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"] },
       devOptions: { enabled: true, type: "module" },
       manifest: {
+        // A stable identity, so a later start_url change is not a new app.
+        id: "/",
         name: "ZDS Service",
         short_name: "ZDS",
         description:
@@ -41,7 +43,9 @@ export default defineConfig({
           { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
           { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
           {
-            src: "/icon-512.png",
+            // Full bleed, mark inside the safe zone: Android crops it to its
+            // own icon shape. The rounded icon above would lose its corners.
+            src: "/icon-maskable-512.png",
             sizes: "512x512",
             type: "image/png",
             purpose: "maskable",
@@ -50,9 +54,12 @@ export default defineConfig({
       },
     }),
   ],
-  server: { port: 5173, proxy: apiProxy },
+  // Phones need https for push (and iOS for install). In development that comes
+  // from a tunnel such as `cloudflared tunnel --url http://localhost:4173`, whose
+  // random *.trycloudflare.com host Vite must be told to accept.
+  server: { port: 5173, proxy: apiProxy, allowedHosts: [".trycloudflare.com"] },
   // `vite preview` serves the real build — the one with the real service
-  // worker — so it needs the same proxy to reach the API.
-  preview: { port: 4173, proxy: apiProxy },
+  // worker — so it needs the same proxy to reach the API. Test phones on this.
+  preview: { port: 4173, proxy: apiProxy, allowedHosts: [".trycloudflare.com"] },
   build: { sourcemap: true },
 });

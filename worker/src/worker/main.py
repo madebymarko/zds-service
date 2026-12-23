@@ -263,7 +263,10 @@ def send_one(endpoint: Endpoint, body: str, message_id: str, settings: Settings)
         data=body,
         vapid_private_key=settings.vapid_private_key,
         vapid_claims={"sub": settings.vapid_subject},
-        headers={"Topic": message_id[:32]},
+        # Urgency: high, so Android delivers it straight away even when the phone
+        # is idle (Doze) rather than batching it. Every ZDS push is something a
+        # person should act on.
+        headers={"Topic": message_id[:32], "Urgency": "high"},
         ttl=86400,
     )
 

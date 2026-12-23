@@ -195,6 +195,8 @@ export const api = {
     config: () => get<{ enabled: boolean; public_key: string | null }>("/push/config"),
     subscribe: (endpoint: string, keys: { p256dh: string; auth: string }) =>
       post<{ ok: boolean }>("/push/subscribe", { endpoint, keys }),
+    unsubscribe: (endpoint: string, keys: { p256dh: string; auth: string }) =>
+      post<{ ok: boolean }>("/push/unsubscribe", { endpoint, keys }),
   },
 };
 

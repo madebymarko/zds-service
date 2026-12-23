@@ -1,6 +1,7 @@
-import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { SessionProvider, useSession } from "./session";
 import { Loading } from "./components/bits";
+import { PushNudge } from "./components/Device";
 import { SignIn } from "./routes/SignIn";
 import { ClientFaults } from "./routes/client/Faults";
 import { ReportFault } from "./routes/client/Report";
@@ -40,6 +41,7 @@ function Areas() {
             <Route path="/installations" element={<Installations />} />
             <Route path="/installations/:id" element={<InstallationPage />} />
             <Route path="/job-cards" element={<JobCards />} />
+            <Route path="/account" element={<Account />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -69,6 +71,7 @@ function Areas() {
             <Route path="/installations" element={<Installations />} />
             <Route path="/installations/:id" element={<InstallationPage />} />
             <Route path="/job-cards" element={<JobCards />} />
+            <Route path="/account" element={<Account />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -133,26 +136,20 @@ function Offline({ onRetry }: { onRetry: () => void }) {
 }
 
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
-  const { me, signOut } = useSession();
+  const { me } = useSession();
+  const location = useLocation();
   return (
     <>
       <header className="bar">
         <h1>{title}</h1>
-        <button
-          className="who"
-          style={{
-            width: "auto",
-            minHeight: 0,
-            background: "transparent",
-            padding: 0,
-            fontWeight: 400,
-          }}
-          onClick={() => void signOut()}
-        >
-          {me?.name} · Sign out
-        </button>
+        <Link className="who" to="/account" aria-label="Your account and notifications">
+          {me?.name} · Account
+        </Link>
       </header>
-      <main>{children}</main>
+      <main>
+        {location.pathname === "/" ? <PushNudge /> : null}
+        {children}
+      </main>
     </>
   );
 }
