@@ -11,7 +11,8 @@ export const STATE_WORDS: Record<State, string> = {
   reported: "Unassigned",
   assigned: "Assigned",
   in_progress: "In progress",
-  closed: "Closed",
+  // Stored as `closed`; the workflow calls it resolved, so that is what people read.
+  closed: "Resolved",
   reopened: "Reopened",
   cancelled: "Cancelled",
   quoted: "Quoted",
@@ -26,7 +27,7 @@ export const CLIENT_WORDS: Record<State, string> = {
   reported: "Logged — finding a technician",
   assigned: "Technician assigned",
   in_progress: "Technician at work",
-  closed: "Closed — invoice issued",
+  closed: "Resolved — invoice issued",
   reopened: "Reopened — see the new report",
 };
 
@@ -44,7 +45,7 @@ export const CLIENT_EVENT_WORDS: Record<State, string> = {
   assigned: "Technician assigned",
   in_progress: "Technician started work",
   resolved: "Fixed on site",
-  closed: "Closed — invoice issued",
+  closed: "Resolved — invoice issued",
   reopened: "You reopened it",
   cancelled: "Cancelled",
 };

@@ -172,12 +172,12 @@ export function TechJob() {
               disabled={busy}
             />
             <p className="muted">
-              Closing the job sends the invoice to the client and the admin. It cannot be
-              edited afterwards; the admin can void and reissue it.
+              This marks the fault resolved and sends the invoice to the client and the
+              admin. It cannot be edited afterwards; the admin can void and reissue it.
             </p>
             <div className="actions">
               <button className="good" disabled={busy} onClick={() => void close()}>
-                {busy ? <span className="spin" /> : null} Close the job and send the invoice
+                {busy ? <span className="spin" /> : null} Mark resolved and send the invoice
               </button>
             </div>
           </Card>

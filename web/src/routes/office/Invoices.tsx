@@ -24,7 +24,7 @@ export function OfficeInvoices() {
 
       {invoices.length === 0 ? (
         <Card>
-          <Empty>No invoices yet. They are issued when a job is closed.</Empty>
+          <Empty>No invoices yet. They are issued when a technician resolves a fault.</Empty>
         </Card>
       ) : (
         <Card flush>
