@@ -292,18 +292,19 @@ class TestNotificationBody:
     async def test_every_outbox_kind_has_readable_text(self) -> None:
         """A person reads these on a locked phone, so none may fall back to a default.
 
-        The kinds are read from the transitions and jobs services, so a new one
+        The kinds are read from the services that enqueue them, so a new one
         added there without text here fails this test.
         """
         import inspect
         import re
 
-        from zds.services import jobs, transitions
+        from zds.services import feedback, jobs, transitions
 
-        source = inspect.getsource(transitions) + inspect.getsource(jobs)
-        literals = set(re.findall(r'"((?:fault|job|invoice)\.[a-z_]+)"', source))
+        source = "".join(inspect.getsource(m) for m in (transitions, jobs, feedback))
+        literals = set(re.findall(r'"((?:fault|job|invoice|feedback)\.[a-z_]+)"', source))
         payload_types = {"fault.transitioned", "fault.reported"}
         kinds = literals - payload_types
         assert {"fault.assigned", "fault.unassigned", "job.assigned", "job.closed"} <= kinds
         assert {"invoice.voided", "invoice.reissued"} <= kinds
+        assert "feedback.received" in kinds
         assert kinds <= set(worker.TITLES), f"missing text for {kinds - set(worker.TITLES)}"

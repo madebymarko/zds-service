@@ -257,34 +257,21 @@ async def reopen(
     description: str,
     charge_notice_text: str,
 ) -> Fault:
-    """Reopen a closed fault: the client says it is not fixed.
+    """Reopen a closed fault: it is not fixed. See ``transitions.reopen_fault``.
 
-    The reopened fault is a new row linked to its parent, logged and assigned
-    like any other, and it carries no second call-out fee. Parts on it are still
-    charged. The caller has checked ``charge_notice_text`` is the return-visit
-    notice.
+    The child is logged and assigned like any other fault and carries no second
+    call-out fee; parts on it are still charged. The caller has checked
+    ``charge_notice_text`` is the return-visit notice.
     """
-    from zds.services.transitions import report_fault
+    from zds.services.transitions import reopen_fault
 
-    if fault.state is not State.closed:
-        raise InvalidRequest(f"a fault in {fault.state} cannot be reopened")
-
-    child = await report_fault(
+    return await reopen_fault(
         session,
-        installation_id=fault.installation_id,
+        parent_id=fault.id,
         actor=actor,
         description=description,
         charge_notice_text=charge_notice_text,
-        reopened_from=fault.id,
     )
-    await transition(
-        session,
-        fault_id=fault.id,
-        to_state=State.reopened,
-        actor=actor,
-        reason=f"reopened as {child.id}",
-    )
-    return child
 
 
 async def open_job_count(session: AsyncSession, technician_id: uuid.UUID) -> int:

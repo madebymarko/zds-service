@@ -117,45 +117,10 @@ async def transition(
     await _own_the_transaction(session)
 
     async with session.begin():
-        # Step 2 — lock the row. Everything below reads a state nobody else can
-        # change until this transaction ends.
-        fault = await session.scalar(select(Fault).where(Fault.id == fault_id).with_for_update())
-        if fault is None:
-            raise NotFound(f"fault {fault_id} does not exist")
-
+        fault = await _lock_and_check(
+            session, fault_id=fault_id, to_state=to_state, actor=actor, assign_to=assign_to
+        )
         from_state = fault.state
-
-        # Step 3 — is the move legal at all? Retired states and a reopened
-        # parent have no way out, so this also refuses to work either.
-        if not is_legal(from_state, to_state):
-            raise IllegalTransition(f"a fault cannot move from {from_state} to {to_state}")
-
-        # Step 4 — may this actor make it?
-        permitted = roles_for(from_state, to_state)
-        if actor.role not in permitted:
-            raise NotPermitted(
-                f"a {actor.role} may not move a fault from {from_state} to {to_state}"
-            )
-        if actor.role is Role.client and fault.client_id != actor.client_id:
-            # Should be unreachable: the route's scoping dependency has already
-            # 404'd. Belt and braces, since this function is the chokepoint.
-            raise NotFound(f"fault {fault_id} does not exist")
-        if requires_assignment(from_state, to_state) and fault.assigned_to != actor.id:
-            raise NotPermitted("a technician may only work faults assigned to them")
-        if to_state is State.assigned and assign_to is None:
-            raise InvalidRequest("say which technician to assign")
-        if to_state is State.assigned:
-            if from_state is State.assigned and assign_to == fault.assigned_to:
-                raise InvalidRequest("that technician is already assigned")
-            is_technician = await session.scalar(
-                select(User.id).where(
-                    User.id == assign_to,
-                    User.role == Role.technician,
-                    User.is_active.is_(True),
-                )
-            )
-            if is_technician is None:
-                raise InvalidRequest("that is not an active technician")
 
         # Steps 5 to 8.
         await _apply(
@@ -177,6 +142,55 @@ async def transition(
         )
     # Step 9 — committed on leaving the block.
     return result
+
+
+async def _lock_and_check(
+    session: AsyncSession,
+    *,
+    fault_id: uuid.UUID,
+    to_state: State,
+    actor: Actor,
+    assign_to: uuid.UUID | None = None,
+) -> Fault:
+    """Steps 2 to 4: lock the fault row and refuse a move that is not allowed."""
+    # Step 2 — lock the row. Everything below reads a state nobody else can
+    # change until this transaction ends.
+    fault = await session.scalar(select(Fault).where(Fault.id == fault_id).with_for_update())
+    if fault is None:
+        raise NotFound(f"fault {fault_id} does not exist")
+
+    from_state = fault.state
+
+    # Step 3 — is the move legal at all? Retired states and a reopened
+    # parent have no way out, so this also refuses to work either.
+    if not is_legal(from_state, to_state):
+        raise IllegalTransition(f"a fault cannot move from {from_state} to {to_state}")
+
+    # Step 4 — may this actor make it?
+    permitted = roles_for(from_state, to_state)
+    if actor.role not in permitted:
+        raise NotPermitted(f"a {actor.role} may not move a fault from {from_state} to {to_state}")
+    if actor.role is Role.client and fault.client_id != actor.client_id:
+        # Should be unreachable: the route's scoping dependency has already
+        # 404'd. Belt and braces, since this function is the chokepoint.
+        raise NotFound(f"fault {fault_id} does not exist")
+    if requires_assignment(from_state, to_state) and fault.assigned_to != actor.id:
+        raise NotPermitted("a technician may only work faults assigned to them")
+    if to_state is State.assigned and assign_to is None:
+        raise InvalidRequest("say which technician to assign")
+    if to_state is State.assigned:
+        if from_state is State.assigned and assign_to == fault.assigned_to:
+            raise InvalidRequest("that technician is already assigned")
+        is_technician = await session.scalar(
+            select(User.id).where(
+                User.id == assign_to,
+                User.role == Role.technician,
+                User.is_active.is_(True),
+            )
+        )
+        if is_technician is None:
+            raise InvalidRequest("that is not an active technician")
+    return fault
 
 
 async def _apply(
@@ -305,7 +319,6 @@ async def report_fault(
     description: str,
     charge_notice_text: str,
     classification: str | None = None,
-    reopened_from: uuid.UUID | None = None,
 ) -> Fault:
     """Log a fault and assign it, in one transaction.
 
@@ -313,76 +326,142 @@ async def report_fault(
     shows (Revision 2, rule 1). The fault is created at ``reported``; if an
     active technician has the skill, the system assigns the least-loaded one at
     once. Either way the admin is told now: "assigned to X", or "unassigned".
+    """
+    await _own_the_transaction(session)
+    async with session.begin():
+        return await _create_and_assign(
+            session,
+            installation_id=installation_id,
+            actor=actor,
+            description=description,
+            charge_notice_text=charge_notice_text,
+            classification=classification,
+        )
+
+
+ReopenSideEffect = Callable[[AsyncSession, Fault, Fault], Awaitable[None]]
+"""Extra writes for a reopen, given the parent and the new child."""
+
+
+async def reopen_fault(
+    session: AsyncSession,
+    *,
+    parent_id: uuid.UUID,
+    actor: Actor,
+    description: str,
+    charge_notice_text: str,
+    side_effect: ReopenSideEffect | None = None,
+) -> Fault:
+    """The client says a closed fault is not fixed: one transaction, parent locked.
+
+    The child is logged and assigned like any new fault, carries
+    ``parent_call_out_waived``, and the parent moves to ``reopened``. Because
+    the parent is locked first, two concurrent reopens make one child, not two.
+    The caller has checked ``charge_notice_text`` is the return-visit notice.
+    """
+    await _own_the_transaction(session)
+    async with session.begin():
+        parent = await _lock_and_check(
+            session, fault_id=parent_id, to_state=State.reopened, actor=actor
+        )
+        child = await _create_and_assign(
+            session,
+            installation_id=parent.installation_id,
+            actor=actor,
+            description=description,
+            charge_notice_text=charge_notice_text,
+            reopened_from=parent.id,
+        )
+        await _apply(
+            session,
+            parent,
+            to_state=State.reopened,
+            actor=actor,
+            reason=f"reopened as {child.id}",
+        )
+        if side_effect is not None:
+            await side_effect(session, parent, child)
+    return child
+
+
+async def _create_and_assign(
+    session: AsyncSession,
+    *,
+    installation_id: uuid.UUID,
+    actor: Actor,
+    description: str,
+    charge_notice_text: str,
+    classification: str | None = None,
+    reopened_from: uuid.UUID | None = None,
+) -> Fault:
+    """Create a fault at ``reported`` and assign it, inside the caller's transaction.
 
     A reopened fault carries ``parent_call_out_waived``: no second call-out fee.
     """
     from zds.services import assignment
 
-    await _own_the_transaction(session)
+    row = await session.execute(
+        select(Installation.id, Installation.kind, Site.client_id)
+        .join(Site, Site.id == Installation.site_id)
+        .where(Installation.id == installation_id)
+    )
+    found = row.first()
+    if found is None:
+        raise NotFound(f"installation {installation_id} does not exist")
+    kind, client_id = found[1], found[2]
 
-    async with session.begin():
-        row = await session.execute(
-            select(Installation.id, Installation.kind, Site.client_id)
-            .join(Site, Site.id == Installation.site_id)
-            .where(Installation.id == installation_id)
+    if actor.role is Role.client and client_id != actor.client_id:
+        raise NotFound(f"installation {installation_id} does not exist")
+
+    now = datetime.now(UTC)
+    fault = Fault(
+        installation_id=installation_id,
+        client_id=client_id,
+        state=State.reported,
+        reported_by=actor.id,
+        description=description,
+        classification=classification,
+        reopened_from=reopened_from,
+        parent_call_out_waived=reopened_from is not None,
+        charge_notice_text=charge_notice_text,
+        charge_notice_shown_at=now,
+    )
+    session.add(fault)
+    await session.flush()
+
+    session.add(
+        FaultTransition(
+            fault_id=fault.id,
+            from_state=None,
+            to_state=State.reported,
+            actor_id=actor.id,
+            actor_role=actor.role,
+            reason="fault logged after the charge notice was shown",
+            occurred_at=now,
         )
-        found = row.first()
-        if found is None:
-            raise NotFound(f"installation {installation_id} does not exist")
-        kind, client_id = found[1], found[2]
+    )
 
-        if actor.role is Role.client and client_id != actor.client_id:
-            raise NotFound(f"installation {installation_id} does not exist")
-
-        now = datetime.now(UTC)
-        fault = Fault(
-            installation_id=installation_id,
-            client_id=client_id,
-            state=State.reported,
-            reported_by=actor.id,
-            description=description,
-            classification=classification,
-            reopened_from=reopened_from,
-            parent_call_out_waived=reopened_from is not None,
-            charge_notice_text=charge_notice_text,
-            charge_notice_shown_at=now,
+    technician = await assignment.pick_technician(session, kind)
+    if technician is not None:
+        await _apply(
+            session,
+            fault,
+            to_state=State.assigned,
+            actor=SYSTEM,
+            reason="assigned automatically: capable and least loaded",
+            assign_to=technician,
         )
-        session.add(fault)
-        await session.flush()
-
-        session.add(
-            FaultTransition(
-                fault_id=fault.id,
-                from_state=None,
-                to_state=State.reported,
-                actor_id=actor.id,
-                actor_role=actor.role,
-                reason="fault logged after the charge notice was shown",
-                occurred_at=now,
-            )
+    else:
+        payload: dict[str, Any] = {
+            "type": "fault.reported",
+            "fault_id": str(fault.id),
+            "to_state": str(State.reported),
+            "occurred_at": now.isoformat(),
+        }
+        await outbox.enqueue_for_office(session, kind="fault.unassigned", payload=payload)
+        await outbox.notify(
+            session,
+            [outbox.OFFICE_CHANNEL, outbox.client_channel(client_id)],
+            payload,
         )
-
-        technician = await assignment.pick_technician(session, kind)
-        if technician is not None:
-            await _apply(
-                session,
-                fault,
-                to_state=State.assigned,
-                actor=SYSTEM,
-                reason="assigned automatically: capable and least loaded",
-                assign_to=technician,
-            )
-        else:
-            payload: dict[str, Any] = {
-                "type": "fault.reported",
-                "fault_id": str(fault.id),
-                "to_state": str(State.reported),
-                "occurred_at": now.isoformat(),
-            }
-            await outbox.enqueue_for_office(session, kind="fault.unassigned", payload=payload)
-            await outbox.notify(
-                session,
-                [outbox.OFFICE_CHANNEL, outbox.client_channel(client_id)],
-                payload,
-            )
     return fault

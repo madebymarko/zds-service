@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from zds.config import get_settings
 from zds.db import dispose_engine
 from zds.domain.errors import DomainError
-from zds.routers import auth, chat, events, faults, invoices, jobs, push
+from zds.routers import auth, chat, events, faults, feedback, invoices, jobs, push
 
 logging.basicConfig(
     level=logging.INFO,
@@ -81,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(faults.router)
     app.include_router(jobs.router)
     app.include_router(invoices.router)
+    app.include_router(feedback.router)
     app.include_router(chat.router)
     app.include_router(push.router)
     app.include_router(events.router)

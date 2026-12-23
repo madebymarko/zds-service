@@ -14,6 +14,7 @@ from zds.models.billing import (
     Quote,
 )
 from zds.models.faults import Fault, FaultTransition
+from zds.models.feedback import Feedback, FeedbackSubject
 from zds.models.notifications import NotificationOutbox, OtpCode, PushSubscription
 from zds.models.org import Client, Installation, Site, TechnicianSkill, User
 
@@ -24,6 +25,8 @@ __all__ = [
     "FaultReport",
     "FaultTransition",
     "FeeSchedule",
+    "Feedback",
+    "FeedbackSubject",
     "Installation",
     "Invoice",
     "InvoiceLine",

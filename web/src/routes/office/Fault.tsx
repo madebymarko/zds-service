@@ -9,11 +9,13 @@ import {
   type PartOut,
 } from "../../api/client";
 import { Card, Loading, Note, Pill, STATE_WORDS } from "../../components/bits";
+import { FeedbackShown, useFaultFeedback } from "../../components/Feedback";
 import { JobOutcome } from "../../components/JobOutcome";
 
 export function OfficeFault() {
   const { id = "" } = useParams();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
+  const { feedback } = useFaultFeedback(id, fault?.state ?? "");
   const [parts, setParts] = useState<PartOut[]>([]);
   const [technicians, setTechnicians] = useState<
     { id: string; name: string; open_jobs: number }[]
@@ -136,6 +138,7 @@ export function OfficeFault() {
       ) : null}
 
       <JobOutcome faultId={id} state={fault.state} />
+      {feedback ? <FeedbackShown feedback={feedback} /> : null}
 
       {parts.length > 0 ? (
         <Card>

@@ -63,6 +63,7 @@ TITLES: dict[str, tuple[str, str]] = {
     "job.started": ("Work started", "{technician} has started a job."),
     "job.closed": ("Job closed", "{technician} closed a job. Invoice {total}."),
     "fault.reopened": ("Fault reopened", "A client says a closed fault is not fixed."),
+    "feedback.received": ("New feedback", "A client rated a job {rating} out of 5."),
     # The technician.
     "job.assigned": ("New job", "A fault has been assigned to you."),
     "job.unassigned": ("Job reassigned", "The admin has given one of your jobs to someone else."),
@@ -77,7 +78,10 @@ TITLES: dict[str, tuple[str, str]] = {
         "{technician} will attend to your fault.",
     ),
     "fault.started": ("Technician at work", "{technician} has started on your fault."),
-    "invoice.issued": ("Your invoice", "Your job is closed. The invoice is ready: {total}."),
+    "invoice.issued": (
+        "Was it fixed?",
+        "Your job is closed and the invoice is ready ({total}). Tell us if it is fixed.",
+    ),
     "invoice.reissued": (
         "Your invoice was corrected",
         "ZDS replaced an invoice of yours. The new total is {total}.",

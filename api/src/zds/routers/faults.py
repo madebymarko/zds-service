@@ -75,7 +75,7 @@ async def get_charge_notice(
     )
 
 
-async def _check_notice(session: AsyncSession, shown: str, *, repeat_visit: bool) -> None:
+async def check_notice(session: AsyncSession, shown: str, *, repeat_visit: bool) -> None:
     """Refuse a report unless the client saw the notice the server shows today.
 
     A mismatch is almost always a fee change between the screen loading and the
@@ -99,7 +99,7 @@ async def report(body: ReportFaultIn, user: CurrentUser, session: SessionDep) ->
     technician, and the admin and that technician are notified. If nobody can
     take it, it stays ``reported`` and the admin is told it is unassigned.
     """
-    await _check_notice(session, body.charge_notice_text, repeat_visit=False)
+    await check_notice(session, body.charge_notice_text, repeat_visit=False)
     fault = await report_fault(
         session,
         installation_id=body.installation_id,
@@ -229,7 +229,7 @@ async def reopen(
     The new fault is logged like any other, after the return-visit notice, and
     assigned at once. It carries no second call-out fee.
     """
-    await _check_notice(session, body.charge_notice_text, repeat_visit=True)
+    await check_notice(session, body.charge_notice_text, repeat_visit=True)
     child = await jobs.reopen(
         session,
         fault=fault,

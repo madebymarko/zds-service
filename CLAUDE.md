@@ -86,7 +86,8 @@ api/src/zds/
   models/      SQLAlchemy models
   schemas/     Pydantic request/response models
   services/    transitions (the ONLY place faults change state) · outbox · assignment · charges
-  routers/     auth · faults · jobs · invoices · chat · events (SSE) · push
+               · jobs · feedback
+  routers/     auth · faults · jobs · invoices · feedback · chat · events (SSE) · push
   auth/        OTP issue/verify · session cookie · role deps
   chat/        Anthropic client, troubleshooting knowledge, classification
 worker/        outbox drain loop

@@ -295,13 +295,19 @@ class TestTheTechniciansInvoice:
         installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
         fault_id, tech = await drive_to_in_progress(sessions, installation_id=installation_id)
 
-        async def attempt() -> int:
-            async with app_client() as client:
-                await sign_in(client, tech, sessions)
-                response = await client.post(f"/faults/{fault_id}/close", json=close_body())
-                return response.status_code
+        # Sign in one at a time: a new code replaces the last, so concurrent
+        # sign-ins as one person would race each other, not the close.
+        clients = [app_client(), app_client()]
+        for client in clients:
+            await sign_in(client, tech, sessions)
 
-        outcomes = sorted(await asyncio.gather(attempt(), attempt()))
+        async def attempt(client: AsyncClient) -> int:
+            response = await client.post(f"/faults/{fault_id}/close", json=close_body())
+            return response.status_code
+
+        outcomes = sorted(await asyncio.gather(*(attempt(c) for c in clients)))
+        for client in clients:
+            await client.aclose()
         assert outcomes[0] == 201 and outcomes[1] != 201, outcomes
         async with sessions() as session:
             invoices = await session.scalar(
@@ -679,6 +685,217 @@ class TestReopening:
         refused = await api.post(f"/faults/{parent_id}/assign", json={})
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"] == "IllegalTransition"
+
+
+async def return_notice(api: AsyncClient) -> str:
+    return (await api.get("/faults/charge-notice?repeat_visit=true")).json()["text"]
+
+
+class TestFeedback:
+    """Revision 2, R2.7: was it fixed, a rating, a comment; all of it to the admin."""
+
+    async def test_yes_records_the_rating_and_tells_the_admin(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        given = await api.post(
+            f"/faults/{fault_id}/feedback",
+            json={"resolved": True, "rating": 5, "comment": "Quick and tidy."},
+        )
+        assert given.status_code == 201, given.text
+        assert given.json()["child_fault_id"] is None
+
+        shown = (await api.get(f"/faults/{fault_id}/feedback")).json()
+        assert (shown["resolved"], shown["rating"], shown["comment"]) == (
+            True,
+            5,
+            "Quick and tidy.",
+        )
+        async with sessions() as session:
+            kinds = (
+                await session.scalars(
+                    text(
+                        "SELECT o.kind FROM notification_outbox o "
+                        "JOIN users u ON u.id = o.target_user_id "
+                        "WHERE u.role = 'office' AND o.payload->>'fault_id' = :id"
+                    ),
+                    {"id": str(fault_id)},
+                )
+            ).all()
+        assert "feedback.received" in kinds
+
+    async def test_the_same_job_is_rated_once(self, api: AsyncClient, sessions, seeded) -> None:
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        body = {"resolved": True, "rating": 4}
+        assert (await api.post(f"/faults/{fault_id}/feedback", json=body)).status_code == 201
+        again = await api.post(f"/faults/{fault_id}/feedback", json=body)
+        assert again.status_code == 422, again.text
+        assert "already" in again.json()["detail"]
+
+    async def test_another_client_cannot_rate_the_fault(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, "ops@acme.example", sessions)
+        refused = await api.post(
+            f"/faults/{fault_id}/feedback", json={"resolved": True, "rating": 1}
+        )
+        assert refused.status_code == 404, refused.text
+
+    async def test_only_a_closed_job_is_rated(self, api: AsyncClient, sessions, seeded) -> None:
+        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
+        fault_id, _tech = await drive_to_in_progress(sessions, installation_id=installation_id)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        refused = await api.post(
+            f"/faults/{fault_id}/feedback", json={"resolved": True, "rating": 3}
+        )
+        assert refused.status_code == 422, refused.text
+
+    async def test_the_technician_does_not_rate_their_own_work(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        fault_id, tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, tech, sessions)
+        refused = await api.post(
+            f"/faults/{fault_id}/feedback", json={"resolved": True, "rating": 5}
+        )
+        assert refused.status_code == 403, refused.text
+
+    async def test_no_reopens_it_with_the_call_out_at_zero(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        given = await api.post(
+            f"/faults/{fault_id}/feedback",
+            json={
+                "resolved": False,
+                "rating": 2,
+                "comment": "Same problem by evening.",
+                "still_wrong": "The gate hums again and does not open.",
+                "charge_notice_text": await return_notice(api),
+            },
+        )
+        assert given.status_code == 201, given.text
+        child_id = given.json()["child_fault_id"]
+        assert child_id
+
+        parent = (await api.get(f"/faults/{fault_id}")).json()
+        assert parent["state"] == "reopened"
+        child = (await api.get(f"/faults/{child_id}")).json()
+        assert child["state"] == "assigned"
+        assert child["parent_call_out_waived"] is True
+        assert child["description"] == "The gate hums again and does not open."
+
+        technician = await email_of(sessions, child["assigned_to"])
+        api.cookies.clear()
+        await sign_in(api, technician, sessions)
+        assert (await api.post(f"/faults/{child_id}/start")).status_code == 200
+        assert (await api.get(f"/faults/{child_id}/close-draft")).json()["call_out"] == 0
+
+        async with sessions() as session:
+            kinds = (
+                await session.scalars(
+                    text(
+                        "SELECT o.kind FROM notification_outbox o "
+                        "JOIN users u ON u.id = o.target_user_id "
+                        "WHERE u.role = 'office' AND o.payload->>'fault_id' = :id"
+                    ),
+                    {"id": str(fault_id)},
+                )
+            ).all()
+        assert {"fault.reopened", "feedback.received"} <= set(kinds)
+
+    async def test_no_needs_the_return_visit_notice(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        missing = await api.post(
+            f"/faults/{fault_id}/feedback",
+            json={"resolved": False, "rating": 1, "still_wrong": "Still broken."},
+        )
+        assert missing.status_code == 422, missing.text
+        wrong = await api.post(
+            f"/faults/{fault_id}/feedback",
+            json={
+                "resolved": False,
+                "rating": 1,
+                "still_wrong": "Still broken.",
+                "charge_notice_text": (await api.get("/faults/charge-notice")).json()["text"],
+            },
+        )
+        assert wrong.status_code == 422, wrong.text
+        assert (await api.get(f"/faults/{fault_id}")).json()["state"] == "closed"
+
+    async def test_two_answers_at_once_reopen_once(self, sessions, seeded) -> None:
+        import asyncio
+
+        fault_id, _tech, _invoice = await closed_fault(sessions)
+
+        clients = [app_client() for _ in range(3)]
+        for client in clients:
+            await sign_in(client, "caretaker@bluestone.example", sessions)
+        notice = await return_notice(clients[0])
+
+        async def answer(client: AsyncClient, resolved: bool) -> int:
+            body: dict[str, Any] = {"resolved": resolved, "rating": 2}
+            if not resolved:
+                body["still_wrong"] = "Not working."
+                body["charge_notice_text"] = notice
+            return (await client.post(f"/faults/{fault_id}/feedback", json=body)).status_code
+
+        outcomes = await asyncio.gather(
+            answer(clients[0], False), answer(clients[1], False), answer(clients[2], True)
+        )
+        for client in clients:
+            await client.aclose()
+        assert outcomes.count(201) == 1, outcomes
+        async with sessions() as session:
+            children = await session.scalar(
+                text("SELECT count(*) FROM faults WHERE reopened_from = :id"), {"id": fault_id}
+            )
+            rows = await session.scalar(
+                text("SELECT count(*) FROM feedback WHERE subject_id = :id"), {"id": fault_id}
+            )
+        assert rows == 1
+        assert children in (0, 1)
+
+    async def test_the_admin_list_filters_and_averages(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        ratings = []
+        for rating in (5, 3):
+            fault_id, _tech, _invoice = await closed_fault(sessions)
+            async with app_client() as client:
+                await sign_in(client, "caretaker@bluestone.example", sessions)
+                given = await client.post(
+                    f"/faults/{fault_id}/feedback", json={"resolved": True, "rating": rating}
+                )
+                assert given.status_code == 201, given.text
+            ratings.append(rating)
+
+        await sign_in(api, "office@zds.example", sessions)
+        everything = (await api.get("/feedback")).json()
+        assert everything["count"] == 2
+        assert everything["average_rating"] == 4.0
+        assert everything["items"][0]["client_name"] == "Bluestone Estate"
+        technician_id = everything["items"][0]["technician_id"]
+        assert technician_id
+
+        mine = (await api.get(f"/feedback?technician_id={technician_id}")).json()
+        assert all(i["technician_id"] == technician_id for i in mine["items"])
+        assert (await api.get("/feedback?system_kind=cctv")).json()["count"] == sum(
+            1 for i in everything["items"] if i["system_kind"] == "cctv"
+        )
+
+    async def test_clients_and_technicians_cannot_list_feedback(
+        self, api: AsyncClient, sessions, seeded
+    ) -> None:
+        await sign_in(api, "caretaker@bluestone.example", sessions)
+        assert (await api.get("/feedback")).status_code == 403
 
 
 class TestChatWithoutAKey:

@@ -234,3 +234,18 @@ label.check input { width: 22px; min-height: 22px; height: 22px; margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rate { display: flex; gap: 6px; }
+.rate button {
+  width: 48px;
+  padding: 0;
+  font-size: 24px;
+  background: var(--card);
+  color: var(--ink-faint);
+  border: 1px solid var(--line);
+}
+.rate button.on { color: #f59e0b; }
+.stars { color: #f59e0b; letter-spacing: 1px; }
+.stars .off { color: var(--line); }
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }

@@ -9,6 +9,7 @@ import { Account } from "./routes/client/Account";
 import { OfficeBoard } from "./routes/office/Board";
 import { OfficeFault } from "./routes/office/Fault";
 import { OfficeInvoices } from "./routes/office/Invoices";
+import { OfficeFeedback } from "./routes/office/Feedback";
 import { TechJobs } from "./routes/tech/Jobs";
 import { TechJob } from "./routes/tech/Job";
 import { InvoicePage } from "./routes/Invoice";
@@ -31,6 +32,7 @@ function Areas() {
             <Route path="/faults/:id" element={<OfficeFault />} />
             <Route path="/invoices" element={<OfficeInvoices />} />
             <Route path="/invoices/:id" element={<InvoicePage />} />
+            <Route path="/feedback" element={<OfficeFeedback />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -38,6 +40,7 @@ function Areas() {
           items={[
             { to: "/", label: "Board" },
             { to: "/invoices", label: "Invoices" },
+            { to: "/feedback", label: "Feedback" },
           ]}
           at={location.pathname}
         />

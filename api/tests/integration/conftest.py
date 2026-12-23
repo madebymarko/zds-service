@@ -69,6 +69,7 @@ TRANSACTIONAL_TABLES = (
     "otp_codes",
     "push_subscriptions",
     "notification_outbox",
+    "feedback",
     "invoice_lines",
     "fault_reports",
     "invoices",

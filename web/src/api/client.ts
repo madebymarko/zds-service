@@ -24,6 +24,10 @@ export type CloseJobIn = Schemas["CloseJobIn"];
 export type CloseDraftOut = Schemas["CloseDraftOut"];
 export type FaultReportOut = Schemas["FaultReportOut"];
 export type PartOut = Schemas["PartOut"];
+export type FaultFeedbackIn = Schemas["FaultFeedbackIn"];
+export type FeedbackOut = Schemas["FeedbackOut"];
+export type FeedbackListOut = Schemas["FeedbackListOut"];
+export type FeedbackListItem = Schemas["FeedbackListItem"];
 export type ChatStatusOut = Schemas["ChatStatusOut"];
 export type ClassifyOut = Schemas["ClassifyOut"];
 export type State = FaultOut["state"];
@@ -137,6 +141,17 @@ export const api = {
     reissue: (invoiceId: string, void_reason: string, invoice: InvoiceDraftIn) =>
       post<InvoiceOut>(`/invoices/${invoiceId}/reissue`, { void_reason, invoice }),
     markPaid: (invoiceId: string) => post<InvoiceOut>(`/invoices/${invoiceId}/paid`),
+  },
+  feedback: {
+    give: (faultId: string, body: FaultFeedbackIn) =>
+      post<FeedbackOut>(`/faults/${faultId}/feedback`, body),
+    forFault: (faultId: string) => get<FeedbackOut>(`/faults/${faultId}/feedback`),
+    list: (filters: { technician_id?: string; system_kind?: string } = {}) => {
+      const query = new URLSearchParams(
+        Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+      ).toString();
+      return get<FeedbackListOut>(`/feedback${query ? `?${query}` : ""}`);
+    },
   },
   chat: {
     status: () => get<ChatStatusOut>("/chat/status"),

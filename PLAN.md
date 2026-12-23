@@ -226,6 +226,13 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   reason starts empty, since the old one explained the old amounts.
 - **Phase 12: confirmation and feedback.** "Was it fixed?", reopen on No, ratings, and the
   admin feedback list.
+  *Done.* "No" reopens the fault and records the answer in **one** transaction with the
+  parent locked (`transitions.reopen_fault`); before, reopening was two transactions and
+  two concurrent reopens could make two children. Feedback is client-only; technicians
+  do not see it. `feedback` copies the technician and system kind so the admin's list
+  filters without joins; its totals cover every matching row, not just those listed.
+  The client app reopens through feedback only. `POST /faults/{id}/reopen` still accepts
+  a client or the admin, so a reopen without feedback is possible through the API.
 - **Phase 13: self-signup and sites.** Signup, adding sites and systems.
 - **Phase 14: installation reports.** Filing, enrolling a new client, the invitation
   email, and feedback on installations.
