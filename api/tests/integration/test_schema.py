@@ -46,9 +46,16 @@ async def test_the_seed_accounts_are_present(session: AsyncSession) -> None:
 
 
 async def test_sites_span_both_sides_of_the_warranty_window(session: AsyncSession) -> None:
-    """Both warranty paths must be reachable by hand in development."""
+    """Seeded sites cover both recent and old installs. Client-added sites may have no date."""
     ages = (
-        (await session.execute(text("SELECT current_date - installed_on FROM sites ORDER BY 1")))
+        (
+            await session.execute(
+                text(
+                    "SELECT current_date - installed_on FROM sites "
+                    "WHERE installed_on IS NOT NULL ORDER BY 1"
+                )
+            )
+        )
         .scalars()
         .all()
     )

@@ -132,7 +132,8 @@ you are not running it under `uv`, and for checking the whole thing runs in cont
 before a deploy. Both read the same database, so don't run two APIs on :8000 at once.
 
 The integration tests TRUNCATE the fault tables, so they wipe anything you reported
-by hand in the dev database. Seed data (clients, sites, users, fees) survives.
+by hand in the dev database, along with every installation report and the systems it
+installed. Seed data (clients, sites, users, fees) survives.
 `fee_schedules` is append-only, so changing the seeded fee or its currency means
 `alembic downgrade base && alembic upgrade head && python -m zds.seed`, not an UPDATE.
 
