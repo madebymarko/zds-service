@@ -70,7 +70,23 @@ TITLES: dict[str, tuple[str, str]] = {
     "job.started": ("Work started", "{technician} has started a job."),
     "job.closed": ("Fault resolved", "{technician} resolved a fault. Invoice {total}."),
     "fault.reopened": ("Fault reopened", "A client says a closed fault is not fixed."),
-    "feedback.received": ("New feedback", "A client rated a job {rating} out of 5."),
+    "feedback.received": (
+        "Client confirmed the fix",
+        "{client} says it is fixed and rated the job {rating} out of 5.",
+    ),
+    "feedback.not_fixed": (
+        "Client says not fixed",
+        "{client} says the fault is not fixed and rated the job {rating} out of 5.",
+    ),
+    "office.fault_cancelled": ("Fault cancelled", "A fault for {client} was cancelled."),
+    "client.signed_up": (
+        "New client",
+        "{client} signed up and listed their {systems} at {site}.",
+    ),
+    "client.systems_added": (
+        "Client added systems",
+        "{client} added their {systems} at {site}.",
+    ),
     "job_card.ready": ("Job card", "{technician}'s job card for {client} is ready."),
     "installation.filed": (
         "Installation filed",
@@ -230,7 +246,7 @@ class _Fields(dict[str, object]):
     """Payload fields for the text above, with a plain word for anything missing."""
 
     def __missing__(self, key: str) -> str:
-        return "A technician" if key == "technician" else ""
+        return {"technician": "A technician", "client": "A client"}.get(key, "")
 
 
 def notification_body(message: Claimed) -> str:

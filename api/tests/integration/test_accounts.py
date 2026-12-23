@@ -154,3 +154,21 @@ class TestTheClientsOwnSites:
         )
         assert response.status_code == 403
         assert len((await api.get("/sites")).json()) >= 3  # the office reads every site
+
+
+async def test_the_office_hears_about_a_sign_up(api: AsyncClient, sessions) -> None:  # type: ignore[no-untyped-def]
+    """Every client who signs up is announced to the admin, with what they listed."""
+    assert (await api.post("/auth/signup", json=signup_body())).status_code == 200
+    async with sessions() as session:
+        payloads = (
+            await session.scalars(
+                text(
+                    "SELECT o.payload FROM notification_outbox o "
+                    "JOIN users u ON u.id = o.target_user_id "
+                    "WHERE o.kind = 'client.signed_up' AND u.role = 'office'"
+                )
+            )
+        ).all()
+    body = signup_body()
+    assert [p["site"] for p in payloads] == [body["site"]["name"]]
+    assert payloads[0]["client"]

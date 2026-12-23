@@ -75,7 +75,7 @@ async def signup(
             phone=body.phone,
             organisation=body.organisation,
         )
-        await accounts.add_site(
+        site, _ = await accounts.add_site(
             session,
             client_id=account.client.id,
             name=body.site.name,
@@ -83,6 +83,13 @@ async def signup(
             kinds=body.site.systems,
             source=InstallationSource.client,
             installed_on=None,
+        )
+        await accounts.tell_office(
+            session,
+            kind="client.signed_up",
+            client_id=account.client.id,
+            site=site,
+            kinds=body.site.systems,
         )
         try:
             await session.commit()

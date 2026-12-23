@@ -81,6 +81,13 @@ async def add_site(body: SiteIn, user: CurrentUser, session: SessionDep) -> Site
         source=InstallationSource.client,
         installed_on=None,
     )
+    await accounts.tell_office(
+        session,
+        kind="client.systems_added",
+        client_id=site.client_id,
+        site=site,
+        kinds=body.systems,
+    )
     await session.commit()
     return (await sites_out(session, [site]))[0]
 
@@ -101,6 +108,13 @@ async def add_systems(
         kinds=body.systems,
         source=InstallationSource.client,
         installed_on=None,
+    )
+    await accounts.tell_office(
+        session,
+        kind="client.systems_added",
+        client_id=site.client_id,
+        site=site,
+        kinds=body.systems,
     )
     await session.commit()
     return (await sites_out(session, [site]))[0]

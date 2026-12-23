@@ -738,7 +738,7 @@ class TestFeedback:
                     {"id": str(fault_id)},
                 )
             ).all()
-        assert {"fault.reopened", "feedback.received"} <= set(kinds)
+        assert {"fault.reopened", "feedback.not_fixed"} <= set(kinds)
 
     async def test_no_needs_the_return_visit_notice(
         self, api: AsyncClient, sessions, seeded

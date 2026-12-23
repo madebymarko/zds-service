@@ -13,6 +13,7 @@ Either way a client account is a ``clients`` row plus one ``users`` row with the
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -133,3 +134,25 @@ async def add_site(
         session, site=site, kinds=kinds, source=source, installed_on=installed_on, notes=notes
     )
     return site, systems
+
+
+async def tell_office(
+    session: AsyncSession,
+    *,
+    kind: str,
+    client_id: uuid.UUID,
+    site: Site,
+    kinds: list[InstallationKind],
+) -> None:
+    """The admin hears about every client who signs up or adds systems themselves."""
+    from zds.services import outbox
+
+    client = await session.scalar(select(Client.name).where(Client.id == client_id))
+    words = {"cctv": "CCTV", "gate": "gate motor", "intercom": "intercom", "alarm": "alarm"}
+    payload = {
+        "type": kind,
+        "client": client,
+        "site": site.name,
+        "systems": ", ".join(words.get(str(k), str(k)) for k in kinds),
+    }
+    await outbox.enqueue_for_office(session, kind=kind, payload=payload)

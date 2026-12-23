@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from zds.domain.errors import InvalidRequest, NotPermitted
 from zds.domain.states import Role, State
-from zds.models import Fault, Feedback, FeedbackSubject, Installation
+from zds.models import Client, Fault, Feedback, FeedbackSubject, Installation
 from zds.services import outbox
 from zds.services.transitions import Actor, reopen_fault
 
@@ -76,13 +76,18 @@ async def on_fault(
         "fault_id": str(fault.id),
         "rating": rating,
         "resolved": resolved,
+        "client": await session.scalar(select(Client.name).where(Client.id == fault.client_id)),
     }
 
     async def record(session: AsyncSession) -> None:
         session.add(row)
         await session.flush()
         payload["feedback_id"] = str(row.id)
-        await outbox.enqueue_for_office(session, kind="feedback.received", payload=payload)
+        await outbox.enqueue_for_office(
+            session,
+            kind="feedback.received" if resolved else "feedback.not_fixed",
+            payload=payload,
+        )
         await outbox.notify(session, [outbox.OFFICE_CHANNEL], payload)
 
     try:

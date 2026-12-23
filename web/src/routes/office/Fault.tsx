@@ -106,7 +106,18 @@ export function OfficeFault() {
               Nobody with the skill was free when this was logged.
             </p>
           )}
-          <select value={picked} onChange={(e) => setPicked(e.target.value)}>
+          {overriding && others.length === 0 ? (
+            <Note tone="plain">
+              Nobody else can take this one: {fault.assigned_to_name} is the only technician
+              with the {fault.installation?.kind} skill. Add the skill to another technician
+              first.
+            </Note>
+          ) : null}
+          <select
+            value={picked}
+            onChange={(e) => setPicked(e.target.value)}
+            hidden={overriding && others.length === 0}
+          >
             {overriding ? (
               <option value="">Choose a technician</option>
             ) : (

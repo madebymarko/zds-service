@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from zds.domain.errors import IllegalTransition, InvalidRequest, NotFound, NotPermitted
 from zds.domain.states import Role, State, is_legal, requires_assignment, roles_for
-from zds.models import Fault, FaultTransition, Installation, Site, User
+from zds.models import Client, Fault, FaultTransition, Installation, Site, User
 from zds.services import outbox
 
 SideEffect = Callable[[AsyncSession, Fault], Awaitable[None]]
@@ -243,6 +243,10 @@ async def _apply(
         "occurred_at": now.isoformat(),
         **(extra_payload or {}),
     }
+    # Names, so a notification can say who without the phone looking anything up.
+    payload["client"] = await session.scalar(
+        select(Client.name).where(Client.id == fault.client_id)
+    )
     if fault.assigned_to is not None:
         payload["technician"] = await session.scalar(
             select(User.name).where(User.id == fault.assigned_to)
@@ -277,6 +281,7 @@ async def _enqueue_notifications(
         State.in_progress: "job.started",
         State.closed: "job.closed",
         State.reopened: "fault.reopened",
+        State.cancelled: "office.fault_cancelled",
     }
     if to_state is State.assigned:
         office_kinds[State.assigned] = (
