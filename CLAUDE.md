@@ -14,17 +14,18 @@ short version.
 ## The two rules
 
 **1. No fault is logged without the charge notice.** Before the client taps "Log the
-fault", the chatbot shows a notice that a call-out fee may be charged (the standard rate
-from `fee_schedules`) plus the cost of any spare parts. The server builds the notice text,
+fault", the chatbot shows a notice that a call-out fee may be charged plus the cost of any
+spare parts. It names **no amount**: the technician sets the call-out fee on the invoice
+once the fault is resolved (the owner's decision, 2026-12-23). The server builds the text,
 not the model, so it is the same whether or not `ANTHROPIC_API_KEY` is set. `POST /faults`
 records the exact text and when it was shown, and refuses a report without it. The client
 does **not** agree a charge before dispatch. The fault is created, auto-assigned and
 announced to the admin in one transaction.
 
 **2. The invoice is what the technician wrote, and the admin sees all of it.** The
-technician sets the call-out fee (prefilled from the standard rate, or $0 on a reopened
-child fault), lists the parts and their costs, and decides whether warranty applies, giving
-a reason. There is no automatic warranty rule any more. Every issued invoice notifies the
+technician sets the call-out fee (empty to start; $0 on a reopened child fault, where
+charging one needs a reason), lists the parts and their costs, and decides whether
+warranty applies, giving a reason. There is no automatic warranty rule any more. Every issued invoice notifies the
 admin. Invoices are immutable: the admin voids and reissues, keeping both, and never
 edits one in place.
 
@@ -59,8 +60,8 @@ A client never closes one.
   call-out; the parent moves to `reopened` only to record that it happened and is
   refused any further transition. One live invoice per fault (voided ones are kept).
 - Do not use `BackgroundTasks` for push delivery — it dies with the process.
-- Do not mutate or delete `fee_schedules` rows. They are the standard rate the notice quotes
-  and the invoice form starts from.
+- Do not mutate or delete `fee_schedules` rows. Since the technician sets the call-out,
+  they supply only the currency invoices are written in.
 - Do not edit an issued invoice. Void and reissue. A database trigger refuses anything
   but marking one paid or void, and a paid invoice is not voided.
 - Do not call the model on a request path other than the client's own chat stream. Job

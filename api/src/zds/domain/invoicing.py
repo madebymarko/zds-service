@@ -2,11 +2,11 @@
 
 Pure functions. All money is integer minor units (cents).
 
-Revision 2, rule 2: the technician sets the call-out (prefilled from the
-standard rate, or 0 on a reopened fault), lists each part with its cost, and
-decides whether warranty applies. There is no automatic warranty rule. A
-reason is required whenever the invoice departs from what the client was told
-to expect: warranty applied, or a call-out other than the expected one.
+Revision 2, rule 2: the technician sets the call-out fee, lists each part with
+its cost, and decides whether warranty applies. There is no standard rate and
+no automatic warranty rule. A reason is required whenever the invoice departs
+from what the client was told: warranty applied, or a call-out charged on a
+return visit, where the client was told none is normally charged.
 """
 
 from __future__ import annotations
@@ -55,18 +55,13 @@ MAX_AMOUNT = 100_000_000
 """USD 1,000,000.00. Anything above is a typing slip, not an invoice."""
 
 
-def expected_call_out(standard_fee: int, *, reopened: bool) -> int:
-    """What the form prefills, and what needs no reason: 0 on a return visit."""
-    return 0 if reopened else standard_fee
-
-
 def write(
     *,
     call_out: int,
     parts: Sequence[Part],
     warranty_applied: bool,
     reason: str | None,
-    expected_call_out: int,
+    return_visit: bool,
     currency: str,
 ) -> WrittenInvoice:
     """Check the technician's invoice and total it.
@@ -84,13 +79,12 @@ def write(
             raise InvalidRequest(f"the cost of {part.description!r} is out of range")
 
     reason = (reason or "").strip()
-    departs = call_out != expected_call_out
-    if (warranty_applied or departs) and not reason:
-        if warranty_applied:
-            raise InvalidRequest("say why warranty applies")
+    if warranty_applied and not reason:
+        raise InvalidRequest("say why warranty applies")
+    if return_visit and call_out > 0 and not reason:
         raise InvalidRequest(
-            f"the call-out differs from the expected "
-            f"{format_money(expected_call_out, currency)}; say why"
+            "this is a return visit, where no second call-out is normally charged; "
+            "say why one is charged"
         )
     if not reason:
         reason = _default_reason(call_out, len(parts), currency)

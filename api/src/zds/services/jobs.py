@@ -38,10 +38,10 @@ class InvoiceDraft:
 
 @dataclass(frozen=True, slots=True)
 class Expected:
-    """What the close form prefills: the call-out that needs no reason."""
+    """What the close form starts from."""
 
-    call_out: int
-    standard_rate: int
+    call_out: int | None
+    """0 on a return visit; otherwise ``None``: the technician sets it."""
     currency: str
     reopened: bool
 
@@ -57,23 +57,12 @@ async def parts_for(session: AsyncSession, fault_id: uuid.UUID) -> list[PartRepl
 
 
 async def expected_charges(session: AsyncSession, fault: Fault) -> Expected:
-    """The standard rate the client's notice named, or 0 on a return visit.
-
-    The rate is the one in force on the day the fault was logged, which is the
-    rate the charge notice quoted.
-    """
+    """A return visit starts at no call-out; a first visit starts empty."""
     logged_on = (fault.charge_notice_shown_at or fault.created_at).date()
-    rate = await charges.standard_rate(session, logged_on)
-    if rate is None:
-        raise InvalidRequest(
-            f"no fee schedule was in force on {logged_on.isoformat()}, so there is no "
-            "standard call-out to start the invoice from"
-        )
     reopened = fault.parent_call_out_waived
     return Expected(
-        call_out=invoicing.expected_call_out(rate.call_out_fee, reopened=reopened),
-        standard_rate=rate.call_out_fee,
-        currency=rate.currency,
+        call_out=0 if reopened else None,
+        currency=await charges.currency(session, logged_on),
         reopened=reopened,
     )
 
@@ -141,7 +130,7 @@ async def close_job(
         parts=draft.parts,
         warranty_applied=draft.warranty_applied,
         reason=draft.reason,
-        expected_call_out=expected.call_out,
+        return_visit=expected.reopened,
         currency=expected.currency,
     )
     invoice, lines = _invoice_rows(written, fault_id=fault.id, written_by=actor.id)
@@ -211,7 +200,7 @@ async def reissue_invoice(
             parts=draft.parts,
             warranty_applied=draft.warranty_applied,
             reason=draft.reason,
-            expected_call_out=expected.call_out,
+            return_visit=expected.reopened,
             currency=old.currency,
         )
 

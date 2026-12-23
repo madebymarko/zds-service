@@ -22,9 +22,6 @@ class ChargeNoticeOut(BaseModel):
     """What the client must see before logging a fault. Built by the server."""
 
     text: str
-    call_out_fee: int | None
-    """The standard rate in cents, or ``None`` if no fee schedule is in force."""
-    currency: str | None
 
 
 class AssignIn(BaseModel):

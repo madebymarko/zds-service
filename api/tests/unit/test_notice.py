@@ -1,35 +1,26 @@
 """The charge notice, Revision 2's first rule."""
 
-from datetime import date
-
 from zds.domain.notice import charge_notice, format_money
-from zds.domain.pricing import FeeSchedule
-
-STANDARD = FeeSchedule(
-    version=3, effective_from=date(2026, 1, 1), call_out_fee=4500, currency="USD"
-)
 
 
-def test_names_the_standard_rate_and_the_parts() -> None:
-    text = charge_notice(STANDARD)
-    assert "USD 45.00" in text
+def test_says_a_call_out_and_parts_may_be_charged_but_names_no_amount() -> None:
+    text = charge_notice()
+    assert "call-out fee may be charged" in text
     assert "spare parts" in text
-    assert "may be charged" in text
-    assert "technician confirms the final amount" in text
-
-
-def test_reads_without_a_fee_schedule() -> None:
-    text = charge_notice(None)
-    assert "may be charged" in text
-    assert "spare parts" in text
+    assert "on the invoice once the fault is resolved" in text
     assert "USD" not in text
+    assert not any(ch.isdigit() for ch in text)
 
 
 def test_a_return_visit_waives_the_call_out_but_not_parts() -> None:
-    text = charge_notice(STANDARD, repeat_visit=True)
+    text = charge_notice(repeat_visit=True)
     assert "no second call-out" in text
     assert "spare parts" in text
-    assert "45.00" not in text
+
+
+def test_the_two_notices_differ() -> None:
+    """``POST /faults`` and the reopen route each accept only their own."""
+    assert charge_notice() != charge_notice(repeat_visit=True)
 
 
 def test_format_money_is_integer_cents() -> None:

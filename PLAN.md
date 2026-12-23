@@ -39,6 +39,12 @@ feedback, printable invoices and job cards.
 stays, append-only, as the **standard rate**: the chatbot quotes it in its notice, and the
 technician's invoice form starts from it. The technician can change it.
 
+> **2026-12-23, the owner: "call out fee is determined by the technician when invoicing
+> customer after fault resolution."** The charge notice names no amount, the close form's
+> call-out starts empty with no reason needed, and `fee_schedules` now supplies only the
+> currency. Wherever R2 below says "standard rate", read this. The return visit keeps its
+> rule: the call-out starts at $0 and charging one needs a reason.
+
 ### R2.1 The new rules
 
 These replace §0. They are what the tests protect.

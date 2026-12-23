@@ -15,7 +15,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
 from zds.auth.deps import CurrentUser, ScopedFault, SessionDep, actor_for, require_role
-from zds.domain.errors import DomainError, InvalidRequest, NotFound
+from zds.domain.errors import InvalidRequest, NotFound
 from zds.domain.states import Role
 from zds.models import (
     Client,
@@ -103,10 +103,7 @@ async def invoice_document(
     document.installation_kind = str(installation.kind)
     document.fault_description = fault.description
     document.report = await report_for(session, fault.id)
-    try:
-        document.expected_call_out = (await job_service.expected_charges(session, fault)).call_out
-    except DomainError:
-        document.expected_call_out = None
+    document.return_visit = fault.parent_call_out_waived
     return document
 
 

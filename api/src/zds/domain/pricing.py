@@ -1,10 +1,8 @@
-"""Fee schedule resolution: the standard rate in force on a day.
+"""Fee schedule resolution: the schedule row in force on a day.
 
-Pure functions. All money is integer minor units (cents). ``fee_schedules`` is
-append-only, so changing the call-out fee inserts a new row and history never
-rewrites itself. The standard rate is what the charge notice quotes and what
-the technician's invoice form starts from; the invoice itself is written by
-the technician (``zds.domain.invoicing``).
+Pure functions. ``fee_schedules`` is append-only, so history never rewrites
+itself. Since 2026-12-23 the technician sets the call-out on each invoice
+(``zds.domain.invoicing``); the schedule supplies only the currency.
 """
 
 from __future__ import annotations

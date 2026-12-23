@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import date
 from typing import Any
 
 import pytest
@@ -204,7 +203,7 @@ class TestTheTechniciansInvoice:
         assert "capacitor" in document["report"]["resolution"]
         assert document["written_by_name"]
         assert document["client_name"] == "Bluestone Estate"
-        assert document["expected_call_out"] == 45_000
+        assert document["return_visit"] is False
 
         report = (await api.get(f"/faults/{fault_id}/report")).json()
         assert report["found"].startswith("Gate motor capacitor")
@@ -263,18 +262,13 @@ class TestTheTechniciansInvoice:
         assert invoice["warranty_applied"] is True
         assert invoice["reason_text"] == "Installed three weeks ago; our wiring."
 
-    async def test_a_call_out_other_than_standard_needs_a_reason(self, sessions, seeded) -> None:
-        installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
-        fault_id, tech = await drive_to_in_progress(sessions, installation_id=installation_id)
-        async with app_client() as client:
-            await sign_in(client, tech, sessions)
-            refused = await client.post(
-                f"/faults/{fault_id}/close", json=close_body(call_out=30_000)
-            )
-            assert refused.status_code == 422, refused.text
-            assert "USD 450.00" in refused.json()["detail"]
+    async def test_the_technician_sets_the_call_out(self, sessions, seeded) -> None:
+        """No standard rate: any call-out on a first visit, with no reason needed."""
+        _fault_id, _tech, invoice = await closed_fault(sessions, call_out=30_000)
+        assert invoice["call_out_amount"] == 30_000
+        assert invoice["reason_text"].startswith("Call-out of USD 300.00")
 
-    async def test_the_close_form_starts_from_the_standard_rate(
+    async def test_the_close_form_starts_with_the_call_out_empty(
         self, api: AsyncClient, sessions, seeded
     ) -> None:
         installation_id = await installation_for(sessions, "Bluestone Estate", recent=False)
@@ -282,8 +276,7 @@ class TestTheTechniciansInvoice:
         await sign_in(api, tech, sessions)
         draft = (await api.get(f"/faults/{fault_id}/close-draft")).json()
         assert draft == {
-            "call_out": 45_000,
-            "standard_rate": 45_000,
+            "call_out": None,
             "currency": "USD",
             "reopened": False,
             "minutes_since_start": 0,
@@ -430,15 +423,15 @@ class TestInvoiceScoping:
 class TestChargeNotice:
     """Revision 2, rule 1: no fault is logged without the charge notice."""
 
-    async def test_the_notice_names_the_standard_rate_and_parts(
+    async def test_the_notice_names_the_call_out_and_parts_but_no_amount(
         self, api: AsyncClient, sessions, seeded
     ) -> None:
         await sign_in(api, "caretaker@bluestone.example", sessions)
         notice = (await api.get("/faults/charge-notice")).json()
-        assert notice["call_out_fee"] == 45_000
-        assert notice["currency"] == "USD"
-        assert "USD 450.00" in notice["text"]
+        assert notice == {"text": notice["text"]}
+        assert "call-out fee may be charged" in notice["text"]
         assert "spare parts" in notice["text"]
+        assert "USD" not in notice["text"]
 
     async def test_logging_without_the_notice_is_refused(
         self, api: AsyncClient, sessions, seeded
@@ -466,43 +459,6 @@ class TestChargeNotice:
         )
         assert refused.status_code in (400, 409, 422), refused.text
         assert "charge notice has changed" in refused.json()["detail"]
-
-    async def test_a_fee_change_after_the_notice_was_shown_makes_the_client_look_again(
-        self, api: AsyncClient, sessions, seeded
-    ) -> None:
-        installation_id = await installation_for(sessions, "Bluestone Estate", recent=True)
-        await sign_in(api, "caretaker@bluestone.example", sessions)
-        shown = (await api.get("/faults/charge-notice")).json()["text"]
-
-        async with sessions() as session:
-            await session.execute(
-                text(
-                    "INSERT INTO fee_schedules (version, effective_from, call_out_fee, currency) "
-                    "VALUES (2, :today, 99000, 'USD')"
-                ),
-                {"today": date.today()},
-            )
-            await session.commit()
-        try:
-            refused = await api.post(
-                "/faults",
-                json={
-                    "installation_id": str(installation_id),
-                    "description": "Gate stuck.",
-                    "charge_notice_text": shown,
-                },
-            )
-            assert refused.status_code in (400, 409, 422), refused.text
-            fresh = (await api.get("/faults/charge-notice")).json()
-            assert "USD 990.00" in fresh["text"]
-        finally:
-            # fee_schedules is append-only; drop the test row with the trigger off.
-            trigger = "fee_schedules_no_update_or_delete"
-            async with sessions() as session:
-                await session.execute(text(f"ALTER TABLE fee_schedules DISABLE TRIGGER {trigger}"))
-                await session.execute(text("DELETE FROM fee_schedules WHERE version = 2"))
-                await session.execute(text(f"ALTER TABLE fee_schedules ENABLE TRIGGER {trigger}"))
-                await session.commit()
 
     async def test_the_logged_fault_records_what_was_shown_and_is_assigned(
         self, api: AsyncClient, sessions, seeded
@@ -647,6 +603,9 @@ class TestReopening:
         draft = (await api.get(f"/faults/{child['id']}/close-draft")).json()
         assert draft["call_out"] == 0
         assert draft["reopened"] is True
+        charged = await api.post(f"/faults/{child['id']}/close", json=close_body(call_out=45_000))
+        assert charged.status_code == 422, "a call-out on a return visit needs a reason"
+        assert "return visit" in charged.json()["detail"]
         closed = await api.post(
             f"/faults/{child['id']}/close",
             json=close_body(call_out=0, parts=[("Gate motor capacitor", 12_500)]),

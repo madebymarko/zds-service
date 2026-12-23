@@ -7,7 +7,6 @@ own faults and a technician only their assignments. A guessed id is a 404.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -66,24 +65,16 @@ async def get_charge_notice(
     repeat_visit: bool = Query(default=False),
 ) -> ChargeNoticeOut:
     """The notice to show the client before they log a fault (Revision 2, rule 1)."""
-    today = datetime.now(UTC).date()
-    rate = await charges.standard_rate(session, today)
-    return ChargeNoticeOut(
-        text=charge_notice(rate, repeat_visit=repeat_visit),
-        call_out_fee=None if rate is None else rate.call_out_fee,
-        currency=None if rate is None else rate.currency,
-    )
+    return ChargeNoticeOut(text=charge_notice(repeat_visit=repeat_visit))
 
 
 async def check_notice(session: AsyncSession, shown: str, *, repeat_visit: bool) -> None:
     """Refuse a report unless the client saw the notice the server shows today.
 
-    A mismatch is almost always a fee change between the screen loading and the
+    A mismatch means the wording changed between the screen loading and the
     tap. Make the client look again rather than record a notice nobody saw.
     """
-    expected = await charges.current_notice(
-        session, today=datetime.now(UTC).date(), repeat_visit=repeat_visit
-    )
+    expected = charges.current_notice(repeat_visit=repeat_visit)
     if shown.strip() != expected:
         raise InvalidRequest(
             "the charge notice has changed since it was shown; show the client the "

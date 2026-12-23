@@ -76,7 +76,6 @@ async def close_draft(fault: ScopedFault, session: SessionDep) -> CloseDraftOut:
         minutes = max(0, int((datetime.now(UTC) - fault.started_at).total_seconds() // 60))
     return CloseDraftOut(
         call_out=expected.call_out,
-        standard_rate=expected.standard_rate,
         currency=expected.currency,
         reopened=expected.reopened,
         minutes_since_start=minutes,

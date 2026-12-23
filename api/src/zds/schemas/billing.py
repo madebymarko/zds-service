@@ -34,7 +34,7 @@ class InvoiceDraftIn(BaseModel):
     reason: str | None = Field(
         default=None,
         max_length=2000,
-        description="Required when warranty applies or the call-out differs from the expected.",
+        description="Required when warranty applies, or a call-out is charged on a return visit.",
     )
 
 
@@ -55,9 +55,8 @@ class ReissueIn(BaseModel):
 class CloseDraftOut(BaseModel):
     """What the close form starts from."""
 
-    call_out: int
-    """The expected call-out: the standard rate, or 0 on a return visit."""
-    standard_rate: int
+    call_out: int | None
+    """0 on a return visit; otherwise ``None``, for the technician to set."""
     currency: str
     reopened: bool
     minutes_since_start: int | None
@@ -107,8 +106,8 @@ class InvoiceDocumentOut(InvoiceOut):
     installation_kind: str | None = None
     fault_description: str | None = None
     report: FaultReportOut | None = None
-    expected_call_out: int | None = None
-    """What a reissue may charge without a reason: the standard rate, or 0 on a return visit."""
+    return_visit: bool = False
+    """A call-out on a return visit needs a reason, on a reissue too."""
 
 
 class FeeScheduleOut(ApiModel):

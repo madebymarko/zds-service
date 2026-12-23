@@ -9,7 +9,7 @@ cache prefix.
 instructions forbid naming amounts, and the one client-visible string it
 produces is screened for currency before it is shown. The charge notice the
 client sees before logging a fault comes from ``zds.domain.notice``, built by
-the server from the fee schedule.
+the server.
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ from zds.domain.classification import Classification, InstallationKind, classifi
 
 KNOWLEDGE_PATH = Path(__file__).parent / "knowledge" / "troubleshooting.md"
 
-#: Systems the troubleshooting guide actually covers. An intercom fault gets no
-#: guided walkthrough — the bot takes the description and classifies it.
-GUIDED_KINDS = frozenset({InstallationKind.gate, InstallationKind.cctv, InstallationKind.alarm})
+#: Systems the troubleshooting guide covers: all four. A system added later
+#: without a section gets no invented checks; the bot takes the description.
+GUIDED_KINDS = frozenset(InstallationKind)
 
 CURRENCY_PATTERN = re.compile(
     r"(?:\bZAR\b|\bR\s?\d|\bUSD\b|[$€£]|\brand\b"
@@ -74,8 +74,9 @@ Rules you must not break:
 
 - **Never state, estimate, imply or hint at any price, fee, charge or amount.** Not the \
 call-out, not a part, not a range, not "it may be expensive". If the client asks what it will \
-cost, say the app shows them what a visit may cost before they log the fault, and the \
-technician confirms the final amount on the invoice, then move on. The server states the \
+cost, say a call-out fee may be charged plus any spare parts, the app shows them this before \
+they log the fault, and the technician sets the amount on the invoice once the fault is \
+resolved, then move on. The server states the \
 charge, not you.
 - **Never tell a client to open equipment, touch wiring, replace a fuse or an internal \
 component, adjust gate force or travel limits, reconfigure a network, or bypass or reprogram a \

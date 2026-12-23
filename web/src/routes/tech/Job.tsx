@@ -20,9 +20,9 @@ import { JobOutcome } from "../../components/JobOutcome";
  * The job screen: start, then close with the resolution report and the invoice.
  *
  * Closing is one request (Revision 2, rule 2): what was found, how it was
- * resolved, the time spent, and the invoice the technician writes. The call-out
- * starts at the standard rate, or 0 on a return visit, and the time spent at
- * the minutes since Start. Both are editable.
+ * resolved, the time spent, and the invoice the technician writes. The
+ * technician sets the call-out (it starts at 0 on a return visit), and the time
+ * spent starts at the minutes since Start. Both are editable.
  */
 export function TechJob() {
   const { id = "" } = useParams();
@@ -77,7 +77,7 @@ export function TechJob() {
       setProblem("Time spent should be a number of minutes.");
       return;
     }
-    const checked = draftFrom(invoice, draft.call_out, draft.currency);
+    const checked = draftFrom(invoice, draft.reopened);
     if ("problem" in checked) {
       setProblem(checked.problem);
       return;
@@ -167,7 +167,7 @@ export function TechJob() {
             <InvoiceForm
               fields={invoice}
               onChange={setInvoice}
-              expectedCallOut={draft.call_out}
+              returnVisit={draft.reopened}
               currency={draft.currency}
               disabled={busy}
             />

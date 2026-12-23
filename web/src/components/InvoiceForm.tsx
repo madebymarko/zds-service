@@ -11,12 +11,13 @@ export interface InvoiceFields {
   reason: string;
 }
 
+/** The technician sets the call-out: empty on a first visit, 0 on a return visit. */
 export function startingFields(
-  callOutCents: number,
+  callOutCents: number | null,
   parts: { description: string; amount: number }[] = [],
 ): InvoiceFields {
   return {
-    callOut: toAmountText(callOutCents),
+    callOut: callOutCents === null ? "" : toAmountText(callOutCents),
     parts: parts.map((p) => ({ description: p.description, amount: toAmountText(p.amount) })),
     warranty: false,
     reason: "",
@@ -26,9 +27,9 @@ export function startingFields(
 /** The server checks all of this again. This only saves a round trip. */
 export function draftFrom(
   fields: InvoiceFields,
-  expectedCallOut: number,
-  currency: string,
+  returnVisit: boolean,
 ): { draft: InvoiceDraftIn; total: number } | { problem: string } {
+  if (!fields.callOut.trim()) return { problem: "Enter the call-out fee (0.00 if none)." };
   const callOut = toCents(fields.callOut);
   if (callOut === null) return { problem: "The call-out fee is not an amount." };
 
@@ -45,9 +46,9 @@ export function draftFrom(
 
   const reason = fields.reason.trim();
   if (fields.warranty && !reason) return { problem: "Say why warranty applies." };
-  if (callOut !== expectedCallOut && !reason) {
+  if (returnVisit && callOut > 0 && !reason) {
     return {
-      problem: `The call-out differs from the expected ${money(expectedCallOut, currency)}. Say why.`,
+      problem: "This is a return visit, where no second call-out is normally charged. Say why.",
     };
   }
 
@@ -60,13 +61,13 @@ export function draftFrom(
 export function InvoiceForm({
   fields,
   onChange,
-  expectedCallOut,
+  returnVisit,
   currency,
   disabled,
 }: {
   fields: InvoiceFields;
   onChange: (fields: InvoiceFields) => void;
-  expectedCallOut: number;
+  returnVisit: boolean;
   currency: string;
   disabled?: boolean;
 }) {
@@ -75,9 +76,9 @@ export function InvoiceForm({
     set({ parts: fields.parts.map((p, i) => (i === index ? { ...p, ...patch } : p)) });
 
   const callOut = toCents(fields.callOut);
-  const reasonNeeded = fields.warranty || (callOut !== null && callOut !== expectedCallOut);
+  const reasonNeeded = fields.warranty || (returnVisit && callOut !== null && callOut > 0);
   // The total is shown as soon as the amounts make sense, reason or not.
-  const amounts = [callOut, ...fields.parts.map((p) => (p.amount.trim() ? toCents(p.amount) : 0))];
+  const amounts = [fields.callOut.trim() ? callOut : 0, ...fields.parts.map((p) => (p.amount.trim() ? toCents(p.amount) : 0))];
   const total = amounts.every((a) => a !== null)
     ? amounts.reduce<number>((sum, a) => sum + (a ?? 0), 0)
     : null;
@@ -88,14 +89,15 @@ export function InvoiceForm({
       <input
         id="call-out"
         inputMode="decimal"
+        placeholder="0.00"
         value={fields.callOut}
         disabled={disabled}
         onChange={(e) => set({ callOut: e.target.value.replace(/[^0-9.]/g, "") })}
       />
       <p className="muted" style={{ margin: "4px 0 0" }}>
-        {expectedCallOut === 0
+        {returnVisit
           ? "Return visit: no second call-out is normally charged."
-          : `Standard rate ${money(expectedCallOut, currency)}.`}
+          : "You set the call-out fee for this job."}
       </p>
 
       <label>Spare parts installed</label>
@@ -148,7 +150,7 @@ export function InvoiceForm({
             set({
               warranty: e.target.checked,
               // Warranty usually means no call-out; the technician can still change it.
-              ...(e.target.checked && callOut === expectedCallOut ? { callOut: "0.00" } : {}),
+              ...(e.target.checked && !fields.callOut.trim() ? { callOut: "0.00" } : {}),
             })
           }
         />
@@ -167,7 +169,7 @@ export function InvoiceForm({
           fields.warranty
             ? "Why warranty covers this"
             : reasonNeeded
-              ? "Why the call-out differs from the standard rate"
+              ? "Why a call-out is charged on this return visit"
               : "Shown to the client on the invoice"
         }
         onChange={(e) => set({ reason: e.target.value })}

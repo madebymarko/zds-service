@@ -46,7 +46,20 @@ This guide is intended for non-technical clients. It covers basic, safe checks t
 | Motion detector is not detecting movement | Detector may be obstructed or faulty | Check that furniture or other objects are not visibly blocking the detector. | If the detector continues failing. |
 | Alarm reports tampering | Detector or control panel cover may have been disturbed | Check for visible damage or signs that equipment has been disturbed. Do not open the equipment. | Contact a technician promptly. |
 
-## 4. General Safety Instructions for Clients
+## 4. Intercom – Client Troubleshooting
+
+| Problem you may experience | Possible reason | What you can safely do | When to call a technician |
+|---|---|---|---|
+| Indoor monitor is not switching on | Power interruption | Check whether electricity is available. | If the monitor remains off despite power being available. |
+| Outdoor door station is not responding | Power or connection problem | Check for visible damage and confirm whether other intercom units are working. | If the door station remains unresponsive. |
+| Cannot hear the visitor | Volume may be too low or audio problem | Increase the indoor monitor volume and check the mute setting. | If you still cannot hear visitors. |
+| Visitor cannot hear you | Microphone may be muted or obstructed | Check the microphone mute setting and ensure the monitor microphone is not covered. | If two-way communication still does not work. |
+| No video when someone rings the doorbell | Camera or connection problem | Check whether the indoor monitor is switched on. | If the screen remains blank when someone rings. |
+| Doorbell does not ring | Incorrect volume setting or system fault | Check the indoor monitor's ringtone volume and mute settings. | If the doorbell still does not ring. |
+| Cannot unlock the door remotely | Lock or intercom connection problem | Check that you are using the correct unlock control and that the door is not physically jammed. | If the unlock function does not operate. |
+| Intercom does not connect to mobile phone | Internet or app connectivity problem | Check your phone's internet connection and reopen the Hik-Connect application. | If the intercom remains disconnected from the app. |
+
+## 5. General Safety Instructions for Clients
 
 ### Safe checks clients may perform
 - Check whether electricity is available.
@@ -65,7 +78,7 @@ This guide is intended for non-technical clients. It covers basic, safe checks t
 - Disconnecting, bypassing, or reprogramming alarm sensors.
 - Carrying out internal battery, power-supply, or electronic repairs.
 
-## 5. Client Fault Reporting Procedure
+## 6. Client Fault Reporting Procedure
 
 If a fault cannot be resolved through the basic checks in this guide:
 

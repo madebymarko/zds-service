@@ -75,7 +75,6 @@ export function InvoicePage() {
 
   const isOffice = me?.role === "office";
   const parts = (invoice.lines ?? []).filter((line) => line.kind === "part");
-  const expectedCallOut = invoice.expected_call_out ?? invoice.call_out_amount;
 
   function startReissue() {
     if (!invoice) return;
@@ -95,7 +94,7 @@ export function InvoicePage() {
       setProblem("Say why the invoice is being voided.");
       return;
     }
-    const checked = draftFrom(fields, expectedCallOut, invoice.currency);
+    const checked = draftFrom(fields, invoice.return_visit ?? false);
     if ("problem" in checked) {
       setProblem(checked.problem);
       return;
@@ -275,7 +274,7 @@ export function InvoicePage() {
               <InvoiceForm
                 fields={fields}
                 onChange={setFields}
-                expectedCallOut={expectedCallOut}
+                returnVisit={invoice.return_visit ?? false}
                 currency={invoice.currency}
                 disabled={busy}
               />

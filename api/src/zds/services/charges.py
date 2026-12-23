@@ -1,8 +1,8 @@
-"""The standard rate and the charge notice built from it.
+"""The fee schedule's remaining job, and the charge notice.
 
-``fee_schedules`` is append-only: changing the call-out fee inserts a new
-version. Under Revision 2 it is the **standard rate**: the charge notice quotes
-it, and the technician's invoice starts from it.
+``fee_schedules`` is append-only. Since 2026-12-23 the technician sets the
+call-out fee on each invoice, so the notice names no rate and the invoice form
+starts empty; the schedule now supplies only the currency.
 """
 
 from __future__ import annotations
@@ -39,6 +39,12 @@ async def standard_rate(session: AsyncSession, on: date) -> pricing.FeeSchedule 
         return None
 
 
-async def current_notice(session: AsyncSession, *, today: date, repeat_visit: bool) -> str:
-    """The notice the client must be shown before logging a fault today."""
-    return charge_notice(await standard_rate(session, today), repeat_visit=repeat_visit)
+def current_notice(*, repeat_visit: bool) -> str:
+    """The notice the client must be shown before logging a fault."""
+    return charge_notice(repeat_visit=repeat_visit)
+
+
+async def currency(session: AsyncSession, on: date) -> str:
+    """The currency invoices are written in: the fee schedule's, or USD if there is none."""
+    rate = await standard_rate(session, on)
+    return rate.currency if rate is not None else "USD"

@@ -22,8 +22,8 @@ const KIND_WORDS: Record<string, string> = {
  * assistant's safe checks), and then the charge notice.
  *
  * Revision 2, rule 1: no fault is logged without the charge notice. The last
- * screen shows what a visit may cost (the standard call-out plus any spare
- * parts) and "Log the fault" sends that exact text back, so the record shows
+ * screen says a call-out fee may be charged plus any spare parts (no amount:
+ * the technician sets it on the invoice) and "Log the fault" sends that exact text back, so the record shows
  * what the client was told. The server assigns a technician in the same
  * request and the admin sees it live.
  *

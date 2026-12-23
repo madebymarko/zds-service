@@ -3,7 +3,7 @@
 import pytest
 
 from zds.domain.errors import InvalidRequest
-from zds.domain.invoicing import LineKind, Part, expected_call_out, write
+from zds.domain.invoicing import LineKind, Part, write
 
 STANDARD = 45_000
 
@@ -14,18 +14,10 @@ def written(**overrides):  # type: ignore[no-untyped-def]
         "parts": [],
         "warranty_applied": False,
         "reason": None,
-        "expected_call_out": STANDARD,
+        "return_visit": False,
         "currency": "USD",
     }
     return write(**(args | overrides))
-
-
-class TestExpectedCallOut:
-    def test_standard_rate_on_a_first_visit(self) -> None:
-        assert expected_call_out(STANDARD, reopened=False) == STANDARD
-
-    def test_nothing_on_a_return_visit(self) -> None:
-        assert expected_call_out(STANDARD, reopened=True) == 0
 
 
 class TestTotals:
@@ -68,15 +60,16 @@ class TestReasons:
         assert invoice.reason_text == "Our wiring fault."
         assert invoice.total == 0
 
-    def test_a_call_out_other_than_expected_needs_a_reason(self) -> None:
-        with pytest.raises(InvalidRequest, match=r"USD 450\.00"):
-            written(call_out=30_000)
-        assert written(call_out=30_000, reason="Regular client rate.").total == 30_000
+    def test_any_call_out_on_a_first_visit_needs_no_reason(self) -> None:
+        """The technician sets the call-out; there is no standard to depart from."""
+        assert written(call_out=30_000).reason_text.startswith("Call-out of USD 300.00")
+        assert written(call_out=0).reason_text.startswith("No call-out")
 
     def test_charging_a_call_out_on_a_return_visit_needs_a_reason(self) -> None:
-        with pytest.raises(InvalidRequest, match=r"USD 0\.00"):
-            written(call_out=STANDARD, expected_call_out=0)
-        assert written(call_out=0, expected_call_out=0).reason_text.startswith("No call-out")
+        with pytest.raises(InvalidRequest, match="return visit"):
+            written(call_out=STANDARD, return_visit=True)
+        assert written(call_out=STANDARD, return_visit=True, reason="New fault found.").total
+        assert written(call_out=0, return_visit=True).reason_text.startswith("No call-out")
 
 
 class TestRefused:
