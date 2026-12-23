@@ -31,6 +31,10 @@ class FeedbackSubject(StrEnum):
 
 
 subject_enum = Enum(FeedbackSubject, name="feedback_subject", native_enum=True)
+subject_enum_existing = Enum(
+    FeedbackSubject, name="feedback_subject", native_enum=True, create_type=False
+)
+"""The same type, for job cards: created with ``feedback``, never twice."""
 system_kind_enum = Enum(
     InstallationKind, name="installation_kind", native_enum=True, create_type=False
 )

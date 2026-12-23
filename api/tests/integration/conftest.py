@@ -10,9 +10,11 @@ from __future__ import annotations
 import os
 import pathlib
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -20,6 +22,9 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
+from zds.config import Settings, get_settings
+from zds.main import create_app
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
@@ -67,6 +72,7 @@ async def session(connection: AsyncConnection) -> AsyncIterator[AsyncSession]:
 
 TRANSACTIONAL_TABLES = (
     "otp_codes",
+    "job_cards",
     "push_subscriptions",
     "notification_outbox",
     "feedback",
@@ -77,6 +83,18 @@ TRANSACTIONAL_TABLES = (
     "quotes",
     "fault_transitions",
     "faults",
+)
+
+TEST_CLIENTS = "SELECT id FROM clients WHERE contact_email LIKE '%@signup.example'"
+CREATED_ACCOUNT_CLEANUP = (
+    # Not TRUNCATE: that would cascade to every installation, seeded ones too.
+    "DELETE FROM installations WHERE installation_report_id IS NOT NULL",
+    "DELETE FROM installation_reports",
+    f"DELETE FROM users WHERE client_id IN ({TEST_CLIENTS}) OR email LIKE '%@signup.example'",
+    "DELETE FROM installations WHERE site_id IN "
+    f"(SELECT id FROM sites WHERE client_id IN ({TEST_CLIENTS}))",
+    f"DELETE FROM sites WHERE client_id IN ({TEST_CLIENTS})",
+    "DELETE FROM clients WHERE contact_email LIKE '%@signup.example'",
 )
 
 
@@ -93,6 +111,10 @@ async def clean_faults(engine) -> AsyncIterator[None]:  # type: ignore[no-untype
             await conn.execute(
                 text(f"TRUNCATE {', '.join(TRANSACTIONAL_TABLES)} RESTART IDENTITY CASCADE")
             )
+            # Accounts a test signed up or enrolled use an address at
+            # ``signup.example``; the seeded ones stay.
+            for statement in CREATED_ACCOUNT_CLEANUP:
+                await conn.execute(text(statement))
 
     await _truncate()
     yield
@@ -125,3 +147,30 @@ async def seeded(engine) -> AsyncIterator[dict[str, object]]:  # type: ignore[no
             )
         ).all()
     yield {"users": users, "clients": clients, "installations": installs}
+
+
+# https so httpx will send the Secure session cookie; ASGITransport does no TLS.
+BASE_URL = "https://testserver"
+
+
+def make_settings(**overrides: Any) -> Settings:
+    return Settings(
+        database_url=__import__("os").environ["DATABASE_URL"],
+        session_secret="test-secret",
+        anthropic_api_key=None,
+        email_driver="console",
+        otp_requests_per_email_per_hour=100,
+        otp_requests_per_ip_per_hour=500,
+        **overrides,
+    )
+
+
+@pytest_asyncio.fixture
+async def api(engine) -> AsyncIterator[AsyncClient]:  # type: ignore[no-untyped-def]
+    app = create_app()
+    settings = make_settings()
+    app.dependency_overrides[get_settings] = lambda: settings
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        client.zds_settings = settings  # type: ignore[attr-defined]
+        yield client

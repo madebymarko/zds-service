@@ -22,7 +22,7 @@ from zds.domain.errors import InvalidRequest, NotFound, NotPermitted
 from zds.domain.notice import format_money
 from zds.domain.states import Role, State
 from zds.models import Fault, FaultReport, Invoice, InvoiceLine, PartReplaced
-from zds.services import charges, outbox
+from zds.services import charges, job_cards, outbox
 from zds.services.transitions import Actor, transition
 
 
@@ -146,6 +146,8 @@ async def close_job(
         session.add_all([report, invoice])
         await session.flush()
         session.add_all(lines)
+        # The worker writes the job card for the admin; never this request.
+        job_cards.enqueue(session, subject_kind="fault", subject_id=fault.id)
 
     await transition(
         session,

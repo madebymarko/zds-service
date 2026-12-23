@@ -46,7 +46,7 @@ class IssuedCode:
     """None when no code was issued — an unknown email, or a rate limit hit."""
 
 
-async def _recent_requests(session: AsyncSession, *, email: str, ip: str | None) -> tuple[int, int]:
+async def recent_requests(session: AsyncSession, *, email: str, ip: str | None) -> tuple[int, int]:
     since = datetime.now(UTC) - timedelta(hours=1)
     by_email = await session.scalar(
         select(func.count())
@@ -79,7 +79,7 @@ async def request_code(
     """
     normalised = email.strip().lower()
 
-    by_email, by_ip = await _recent_requests(session, email=normalised, ip=ip)
+    by_email, by_ip = await recent_requests(session, email=normalised, ip=ip)
     if by_email >= settings.otp_requests_per_email_per_hour:
         return IssuedCode(email=normalised, code=None)
     if ip and by_ip >= settings.otp_requests_per_ip_per_hour:

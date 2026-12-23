@@ -5,14 +5,18 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Request, Response
+from sqlalchemy.exc import IntegrityError
 
 from zds.auth import otp
 from zds.auth import session as session_cookie
 from zds.auth.deps import CurrentUser, SessionDep, SettingsDep
 from zds.domain.errors import NotAuthenticated
 from zds.email import send_sign_in_code
+from zds.models import InstallationSource
+from zds.schemas.accounts import SignUpIn, SignUpOut
 from zds.schemas.auth import Me, RequestCodeIn, RequestCodeOut, VerifyIn
 from zds.schemas.common import Ok
+from zds.services import accounts
 
 log = logging.getLogger("zds.auth")
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -42,6 +46,56 @@ async def request_code(
     if issued.code is not None:
         await send_sign_in_code(issued.email, issued.code, settings)
     return RequestCodeOut()
+
+
+@router.post("/signup", response_model=SignUpOut)
+async def signup(
+    body: SignUpIn,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> SignUpOut:
+    """A client creates their own account, site and systems, then signs in by code.
+
+    Says the same thing whether or not the address already has an account. For an
+    address that does, nothing is created: the owner simply gets a sign-in code,
+    as if they had asked for one. Requests count against the same per-IP limit as
+    sign-in codes, so the form cannot be used to mint accounts in bulk.
+    """
+    ip = _client_ip(request)
+    _, by_ip = await otp.recent_requests(session, email=str(body.email), ip=ip)
+    if ip and by_ip >= settings.otp_requests_per_ip_per_hour:
+        return SignUpOut()
+
+    if await accounts.user_by_email(session, str(body.email)) is None:
+        account = await accounts.create_client_account(
+            session,
+            person=body.name,
+            email=str(body.email),
+            phone=body.phone,
+            organisation=body.organisation,
+        )
+        await accounts.add_site(
+            session,
+            client_id=account.client.id,
+            name=body.site.name,
+            address=body.site.address,
+            kinds=body.site.systems,
+            source=InstallationSource.client,
+            installed_on=None,
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            # The same address signed up twice at once; the other request won.
+            await session.rollback()
+        else:
+            log.info("client signed up: %s", account.client.id)
+
+    issued = await otp.request_code(session, email=str(body.email), settings=settings, ip=ip)
+    if issued.code is not None:
+        await send_sign_in_code(issued.email, issued.code, settings)
+    return SignUpOut()
 
 
 @router.post("/verify", response_model=Me)

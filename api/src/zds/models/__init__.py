@@ -15,8 +15,17 @@ from zds.models.billing import (
 )
 from zds.models.faults import Fault, FaultTransition
 from zds.models.feedback import Feedback, FeedbackSubject
+from zds.models.installations import InstallationReport
+from zds.models.job_cards import JobCard
 from zds.models.notifications import NotificationOutbox, OtpCode, PushSubscription
-from zds.models.org import Client, Installation, Site, TechnicianSkill, User
+from zds.models.org import (
+    Client,
+    Installation,
+    InstallationSource,
+    Site,
+    TechnicianSkill,
+    User,
+)
 
 __all__ = [
     "Base",
@@ -28,8 +37,11 @@ __all__ = [
     "Feedback",
     "FeedbackSubject",
     "Installation",
+    "InstallationReport",
+    "InstallationSource",
     "Invoice",
     "InvoiceLine",
+    "JobCard",
     "NotificationOutbox",
     "OtpCode",
     "PartReplaced",

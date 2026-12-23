@@ -7,45 +7,18 @@ against a real database and the real app, through real sign-in.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
+from tests.integration.conftest import BASE_URL, make_settings
 from zds.auth import otp
-from zds.config import Settings, get_settings
+from zds.config import get_settings
 from zds.main import create_app
 
 pytestmark = pytest.mark.usefixtures("clean_faults")
-
-# https so httpx will send the Secure session cookie; ASGITransport does no TLS.
-BASE_URL = "https://testserver"
-
-
-def make_settings(**overrides: Any) -> Settings:
-    return Settings(
-        database_url=__import__("os").environ["DATABASE_URL"],
-        session_secret="test-secret",
-        anthropic_api_key=None,
-        email_driver="console",
-        otp_requests_per_email_per_hour=100,
-        otp_requests_per_ip_per_hour=500,
-        **overrides,
-    )
-
-
-@pytest_asyncio.fixture
-async def api(engine) -> AsyncIterator[AsyncClient]:  # type: ignore[no-untyped-def]
-    app = create_app()
-    settings = make_settings()
-    app.dependency_overrides[get_settings] = lambda: settings
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url=BASE_URL) as client:
-        client.zds_settings = settings  # type: ignore[attr-defined]
-        yield client
 
 
 async def sign_in(api: AsyncClient, email: str, sessions) -> None:  # type: ignore[no-untyped-def]

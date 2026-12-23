@@ -16,6 +16,10 @@ once.
 
 A ``410 Gone`` from the push service means the subscription is dead: the
 endpoint is marked ``failed_at`` and never tried again.
+
+**Job cards** ride the same table as ``job_card`` rows with no target user. A
+second loop in this process claims those one at a time and writes the card
+(Claude, or the template), so a slow model call never holds up a push.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import logging
 import random
 import signal
 import sys
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -35,8 +40,10 @@ from pywebpush import WebPushException, webpush
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from zds.chat.job_card import summarise
 from zds.config import Settings, get_settings
 from zds.db import dispose_engine, get_sessionmaker
+from zds.services import job_cards
 
 logging.basicConfig(
     level=logging.INFO,
@@ -64,6 +71,11 @@ TITLES: dict[str, tuple[str, str]] = {
     "job.closed": ("Fault resolved", "{technician} resolved a fault. Invoice {total}."),
     "fault.reopened": ("Fault reopened", "A client says a closed fault is not fixed."),
     "feedback.received": ("New feedback", "A client rated a job {rating} out of 5."),
+    "job_card.ready": ("Job card", "{technician}'s job card for {client} is ready."),
+    "installation.filed": (
+        "Installation filed",
+        "{technician} installed the {systems} for {client}.",
+    ),
     # The technician.
     "job.assigned": ("New job", "A fault has been assigned to you."),
     "job.unassigned": ("Job reassigned", "The admin has given one of your jobs to someone else."),
@@ -87,7 +99,22 @@ TITLES: dict[str, tuple[str, str]] = {
         "ZDS replaced an invoice of yours. The new total is {total}.",
     ),
     "fault.cancelled": ("Fault cancelled", "ZDS has cancelled one of your fault reports."),
+    "installation.done": (
+        "How did the installation go?",
+        "{technician} has finished installing your {systems}. Tell us how it went.",
+    ),
 }
+
+
+def url_for(payload: dict[str, Any]) -> str:
+    """Where tapping the notification opens."""
+    if payload.get("fault_id"):
+        return f"/faults/{payload['fault_id']}"
+    if payload.get("installation_report_id"):
+        return f"/installations/{payload['installation_report_id']}"
+    if payload.get("job_card_id"):
+        return "/job-cards"
+    return "/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +151,7 @@ async def claim(session: AsyncSession, limit: int = BATCH_SIZE) -> list[Claimed]
                 WHERE delivered_at IS NULL
                   AND available_at <= now()
                   AND attempts < :max_attempts
+                  AND kind <> 'job_card'
                 ORDER BY available_at
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
@@ -152,6 +180,37 @@ async def claim(session: AsyncSession, limit: int = BATCH_SIZE) -> list[Claimed]
             {"ids": [c.id for c in claimed]},
         )
     return claimed
+
+
+async def claim_job_card(session: AsyncSession) -> Claimed | None:
+    """Take one due ``job_card`` row, skipping any another worker holds."""
+    row = (
+        await session.execute(
+            text(
+                """
+                SELECT id, payload, attempts
+                FROM notification_outbox
+                WHERE delivered_at IS NULL
+                  AND available_at <= now()
+                  AND attempts < :max_attempts
+                  AND kind = 'job_card'
+                ORDER BY available_at
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+                """
+            ),
+            {"max_attempts": MAX_ATTEMPTS},
+        )
+    ).first()
+    if row is None:
+        return None
+    return Claimed(
+        id=str(row[0]),
+        kind="job_card",
+        payload=row[1] if isinstance(row[1], dict) else json.loads(row[1]),
+        target_user_id="",
+        attempts=row[2],
+    )
 
 
 async def endpoints_for(session: AsyncSession, user_id: str) -> list[Endpoint]:
@@ -185,7 +244,7 @@ def notification_body(message: Claimed) -> str:
             "tag": message.id,
             "kind": message.kind,
             "fault_id": message.payload.get("fault_id"),
-            "url": f"/faults/{message.payload.get('fault_id', '')}",
+            "url": url_for(message.payload),
         }
     )
 
@@ -290,6 +349,57 @@ async def drain_once(settings: Settings) -> int:
     return len(messages)
 
 
+async def write_job_card_once(settings: Settings, summariser: Any = summarise) -> int:
+    """Write at most one job card. Returns 1 if a row was handled, else 0.
+
+    The model call happens with the row locked, so a second worker skips it.
+    A failure that is not the model's (the model's own failures fall back to
+    the template inside ``summarise``) is retried with backoff.
+    """
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session, session.begin():
+        message = await claim_job_card(session)
+        if message is None:
+            return 0
+        try:
+            async with session.begin_nested():
+                card = await job_cards.write(
+                    session,
+                    subject_kind=message.payload["subject_kind"],
+                    subject_id=uuid.UUID(message.payload["subject_id"]),
+                    settings=settings,
+                    summarise=summariser,
+                )
+        except Exception as exc:
+            log.exception("job card %s failed", message.id)
+            await schedule_retry(session, message, f"job card: {exc}")
+            return 1
+        await mark_delivered(
+            session, message.id, note=None if card else "already written, or the subject is gone"
+        )
+        if card is not None:
+            log.info("job card %s written by the %s", card.id, card.generator)
+    return 1
+
+
+async def _loop(name: str, once: Any, stopping: asyncio.Event) -> None:
+    while not stopping.is_set():
+        try:
+            handled = await once()
+        except Exception:
+            log.exception("the %s pass failed; backing off", name)
+            handled = 0
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), timeout=5)
+            continue
+        if handled:
+            log.info("%s: handled %s", name, handled)
+        else:
+            # Sleep, but wake immediately on a stop signal.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), timeout=IDLE_SLEEP_SECONDS)
+
+
 async def run() -> None:
     settings = get_settings()
 
@@ -311,22 +421,14 @@ async def run() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
 
-    try:
-        while not stopping.is_set():
-            try:
-                handled = await drain_once(settings)
-            except Exception:
-                log.exception("the drain pass failed; backing off")
-                handled = 0
-                await asyncio.sleep(5)
-                continue
+    if not settings.anthropic_api_key:
+        log.info("  ANTHROPIC_API_KEY is not set, so job cards use the template")
 
-            if handled:
-                log.info("delivered %s notification(s)", handled)
-            else:
-                # Sleep, but wake immediately on a stop signal.
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stopping.wait(), timeout=IDLE_SLEEP_SECONDS)
+    try:
+        await asyncio.gather(
+            _loop("push", lambda: drain_once(settings), stopping),
+            _loop("job cards", lambda: write_job_card_once(settings), stopping),
+        )
     finally:
         await dispose_engine()
         log.info("outbox worker stopped")

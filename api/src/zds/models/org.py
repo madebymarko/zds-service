@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
+from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
@@ -28,6 +29,16 @@ kind_enum = Enum(
 role_enum = Enum(Role, name="user_role", native_enum=True, validate_strings=True)
 
 
+class InstallationSource(StrEnum):
+    zds = "zds"
+    client = "client"
+
+
+source_enum = Enum(
+    InstallationSource, name="installation_source", native_enum=True, validate_strings=True
+)
+
+
 class Client(Base, TimestampMixin):
     __tablename__ = "clients"
 
@@ -41,7 +52,7 @@ class Client(Base, TimestampMixin):
 
 
 class Site(Base, TimestampMixin):
-    """A client may have several sites. The warranty clock runs from `installed_on`."""
+    """A client may have several sites, added by ZDS at installation or by the client."""
 
     __tablename__ = "sites"
 
@@ -54,7 +65,7 @@ class Site(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)
-    installed_on: Mapped[date] = mapped_column(Date, nullable=False)
+    installed_on: Mapped[date | None] = mapped_column(Date)
 
     client: Mapped[Client] = relationship(back_populates="sites")
     installations: Mapped[list[Installation]] = relationship(back_populates="site")
@@ -73,8 +84,19 @@ class Installation(Base, TimestampMixin):
         index=True,
     )
     kind: Mapped[InstallationKind] = mapped_column(kind_enum, nullable=False)
-    installed_on: Mapped[date] = mapped_column(Date, nullable=False)
+    installed_on: Mapped[date | None] = mapped_column(Date)
+    """Unknown for a system the client added themselves."""
     notes: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[InstallationSource] = mapped_column(
+        source_enum, nullable=False, default=InstallationSource.zds, server_default="zds"
+    )
+    """``zds``: installed and enrolled by a technician. ``client``: added at self-signup."""
+    installation_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("installation_reports.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    """The report that installed it, for a system ZDS put in after Phase 14."""
 
     site: Mapped[Site] = relationship(back_populates="installations")
 

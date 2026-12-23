@@ -33,3 +33,33 @@ async def send_sign_in_code(email: str, code: str, settings: Settings) -> None:
     raise NotImplementedError(
         "EMAIL_DRIVER=smtp is not wired up yet; SMTP_URL delivery comes with deployment"
     )
+
+
+async def send_invitation(email: str, *, name: str, technician: str, settings: Settings) -> None:
+    """Tell a client enrolled at installation that their account is ready.
+
+    There is nothing to set up: they open the app and sign in with this address,
+    by emailed code, like everyone else.
+    """
+    app_url = settings.cors_origins[0] if settings.cors_origins else "the ZDS app"
+    if settings.email_driver == "console":
+        log.warning(
+            "\n"
+            "  ───────────────────────────────────────────────\n"
+            "   ZDS invitation for %s <%s>\n"
+            "\n"
+            "   %s has finished your installation and set up\n"
+            "   your ZDS account. Open %s and sign in\n"
+            "   with this address to report faults and to\n"
+            "   rate the installation.\n"
+            "  ───────────────────────────────────────────────",
+            name,
+            email,
+            technician,
+            app_url,
+        )
+        return
+
+    raise NotImplementedError(
+        "EMAIL_DRIVER=smtp is not wired up yet; SMTP_URL delivery comes with deployment"
+    )
