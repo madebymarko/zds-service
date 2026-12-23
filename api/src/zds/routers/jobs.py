@@ -1,19 +1,31 @@
-"""The technician's side: starting a job, logging parts, closing it with the invoice."""
+"""The technician's side: starting a job, and closing it with the report and invoice."""
 
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 
-from zds.auth.deps import CurrentUser, ScopedFault, SessionDep, SettingsDep, actor_for, require_role
+from zds.auth.deps import CurrentUser, ScopedFault, SessionDep, actor_for, require_role
+from zds.domain import invoicing
 from zds.domain.states import Role, State
-from zds.models import Fault, Installation, Site
-from zds.schemas.billing import InvoiceOut, LogPartIn, PartOut
+from zds.models import Fault
+from zds.schemas.billing import CloseDraftOut, CloseJobIn, InvoiceDraftIn, InvoiceOut
 from zds.schemas.faults import FaultOut
 from zds.services import jobs as job_service
 from zds.services.transitions import transition
 
 router = APIRouter(tags=["jobs"])
+
+
+def draft_from(body: InvoiceDraftIn) -> job_service.InvoiceDraft:
+    return job_service.InvoiceDraft(
+        call_out=body.call_out,
+        parts=[invoicing.Part(p.description, p.amount) for p in body.parts],
+        warranty_applied=body.warranty_applied,
+        reason=body.reason,
+    )
 
 
 @router.get("/jobs/mine", response_model=list[FaultOut])
@@ -51,92 +63,24 @@ async def start(fault: ScopedFault, user: CurrentUser, session: SessionDep) -> F
     return FaultOut.model_validate(fault)
 
 
-@router.post(
-    "/faults/{fault_id}/parts",
-    response_model=PartOut,
-    status_code=201,
+@router.get(
+    "/faults/{fault_id}/close-draft",
+    response_model=CloseDraftOut,
     dependencies=[Depends(require_role(Role.technician))],
 )
-async def log_part(
-    body: LogPartIn,
-    fault: ScopedFault,
-    user: CurrentUser,
-    session: SessionDep,
-) -> PartOut:
-    """Record a replaced part.
-
-    **This voids the client's workmanship warranty.** The close-job screen warns
-    the technician before they reach this call.
-    """
-    part = await job_service.log_part(
-        session,
-        fault=fault,
-        actor=actor_for(user),
-        description=body.description,
-        part_cost=body.part_cost,
+async def close_draft(fault: ScopedFault, session: SessionDep) -> CloseDraftOut:
+    """What the close form prefills: the expected call-out, and the time since Start."""
+    expected = await job_service.expected_charges(session, fault)
+    minutes = None
+    if fault.started_at is not None:
+        minutes = max(0, int((datetime.now(UTC) - fault.started_at).total_seconds() // 60))
+    return CloseDraftOut(
+        call_out=expected.call_out,
+        standard_rate=expected.standard_rate,
+        currency=expected.currency,
+        reopened=expected.reopened,
+        minutes_since_start=minutes,
     )
-    return PartOut.model_validate(part)
-
-
-@router.get("/faults/{fault_id}/warranty-preview")
-async def warranty_preview(
-    fault: ScopedFault, session: SessionDep, settings: SettingsDep
-) -> dict[str, object]:
-    """What closing the job right now would mean for the client's warranty.
-
-    This is what the technician's close-job screen reads to warn them *before*
-    they add a part. It decides nothing; the invoice is written at close.
-    """
-    from datetime import UTC, datetime
-
-    from zds.domain import warranty
-
-    row = (
-        await session.execute(
-            select(Installation.installed_on, Site.name)
-            .join(Site, Site.id == Installation.site_id)
-            .where(Installation.id == fault.installation_id)
-        )
-    ).first()
-    if row is None:
-        return {"available": False}
-    installed_on, site_name = row
-
-    parts = await job_service.parts_for(session, fault.id)
-    today = datetime.now(UTC).date()
-
-    as_is = warranty.determine(
-        installed_on=installed_on,
-        resolved_on=today,
-        parts_count=len(parts),
-        window_days=settings.warranty_window_days,
-    )
-    with_one_more = warranty.determine(
-        installed_on=installed_on,
-        resolved_on=today,
-        parts_count=len(parts) + 1,
-        window_days=settings.warranty_window_days,
-    )
-
-    return {
-        "available": True,
-        "site_name": site_name,
-        "installed_on": installed_on.isoformat(),
-        "parts_logged": len(parts),
-        "call_out_waived": fault.parent_call_out_waived,
-        "as_things_stand": {"applied": as_is.applied, "reason": as_is.reason_text},
-        "if_you_add_a_part": {
-            "applied": with_one_more.applied,
-            "reason": with_one_more.reason_text,
-        },
-        "warning": (
-            "Adding a part makes this equipment failure rather than workmanship, so the "
-            "client's warranty will not cover it and they will be charged the call-out "
-            "and the part."
-            if as_is.applied and not with_one_more.applied
-            else None
-        ),
-    }
 
 
 @router.post(
@@ -146,16 +90,22 @@ async def warranty_preview(
     dependencies=[Depends(require_role(Role.technician))],
 )
 async def close(
+    body: CloseJobIn,
     fault: ScopedFault,
     user: CurrentUser,
     session: SessionDep,
-    settings: SettingsDep,
 ) -> InvoiceOut:
-    """The technician closes the job, and the invoice is issued with it.
+    """The technician closes the job with their resolution report and invoice.
 
-    The client and the admin are both notified in the same transaction.
+    The admin and the client are both notified in the same transaction.
     """
     invoice = await job_service.close_job(
-        session, fault=fault, actor=actor_for(user), settings=settings
+        session,
+        fault=fault,
+        actor=actor_for(user),
+        found=body.found,
+        resolution=body.resolution,
+        minutes_spent=body.minutes_spent,
+        draft=draft_from(body.invoice),
     )
     return InvoiceOut.model_validate(invoice)

@@ -3,39 +3,48 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
   api,
-  money,
   when,
+  type CloseDraftOut,
   type FaultDetailOut,
-  type PartOut,
-  type WarrantyPreview,
 } from "../../api/client";
 import { Card, Loading, Note, Pill, STATE_WORDS } from "../../components/bits";
+import {
+  InvoiceForm,
+  draftFrom,
+  startingFields,
+  type InvoiceFields,
+} from "../../components/InvoiceForm";
+import { JobOutcome } from "../../components/JobOutcome";
 
 /**
- * The job screen: start, log parts, close.
+ * The job screen: start, then close with the resolution report and the invoice.
  *
- * The technician closes the job, and the invoice is issued with it. Until
- * Phase 11 of Revision 2 the invoice is still computed (standard rate, parts,
- * the old warranty rule), so the screen still warns before a part is added;
- * Phase 11 replaces this with the resolution report and the invoice the
- * technician writes.
+ * Closing is one request (Revision 2, rule 2): what was found, how it was
+ * resolved, the time spent, and the invoice the technician writes. The call-out
+ * starts at the standard rate, or 0 on a return visit, and the time spent at
+ * the minutes since Start. Both are editable.
  */
 export function TechJob() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
-  const [parts, setParts] = useState<PartOut[]>([]);
-  const [preview, setPreview] = useState<WarrantyPreview | null>(null);
-  const [description, setDescription] = useState("");
-  const [rands, setRands] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  const [draft, setDraft] = useState<CloseDraftOut | null>(null);
+  const [found, setFound] = useState("");
+  const [resolution, setResolution] = useState("");
+  const [minutes, setMinutes] = useState("");
+  const [invoice, setInvoice] = useState<InvoiceFields | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setFault(await api.faults.get(id));
-    setParts(await api.faults.parts(id));
-    setPreview(await api.jobs.warrantyPreview(id));
+    const loaded = await api.faults.get(id);
+    setFault(loaded);
+    if (loaded.state === "in_progress") {
+      const starting = await api.jobs.closeDraft(id);
+      setDraft(starting);
+      setInvoice((current) => current ?? startingFields(starting.call_out));
+      setMinutes((current) => current || String(starting.minutes_since_start ?? ""));
+    }
   }, [id]);
 
   useEffect(() => {
@@ -57,10 +66,37 @@ export function TechJob() {
     }
   }
 
-  const cost = Math.round(Number.parseFloat(rands || "0") * 100);
-  const wouldVoid =
-    preview?.as_things_stand?.applied === true &&
-    preview?.if_you_add_a_part?.applied === false;
+  async function close() {
+    if (!draft || !invoice) return;
+    const minutesSpent = Number.parseInt(minutes, 10);
+    if (found.trim().length < 3 || resolution.trim().length < 3) {
+      setProblem("Say what you found and how you resolved it.");
+      return;
+    }
+    if (!Number.isFinite(minutesSpent) || minutesSpent < 0) {
+      setProblem("Time spent should be a number of minutes.");
+      return;
+    }
+    const checked = draftFrom(invoice, draft.call_out, draft.currency);
+    if ("problem" in checked) {
+      setProblem(checked.problem);
+      return;
+    }
+    setBusy(true);
+    setProblem(null);
+    try {
+      const issued = await api.jobs.close(id, {
+        found: found.trim(),
+        resolution: resolution.trim(),
+        minutes_spent: minutesSpent,
+        invoice: checked.draft,
+      });
+      navigate(`/invoices/${issued.id}`);
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.detail : "Something went wrong.");
+      setBusy(false);
+    }
+  }
 
   return (
     <>
@@ -85,12 +121,6 @@ export function TechJob() {
         </dl>
       </Card>
 
-      {preview?.available && preview.as_things_stand ? (
-        <Note tone={preview.as_things_stand.applied ? "good" : "plain"} title="Warranty as things stand">
-          {preview.as_things_stand.reason}
-        </Note>
-      ) : null}
-
       {fault.state === "assigned" ? (
         <Card>
           <h3>Starting work?</h3>
@@ -102,117 +132,59 @@ export function TechJob() {
         </Card>
       ) : null}
 
-      {fault.state === "in_progress" ? (
+      {fault.state === "in_progress" && draft && invoice ? (
         <>
           <Card>
-            <h3>Parts replaced</h3>
-
-            {parts.length === 0 ? (
-              <p className="muted">Nothing logged. The job is workmanship so far.</p>
-            ) : (
-              <dl className="facts">
-                {parts.map((part) => (
-                  <div key={part.id} style={{ display: "contents" }}>
-                    <dt>{part.description}</dt>
-                    <dd>
-                      {money(part.part_cost)}{" "}
-                      <button
-                        className="quiet"
-                        style={{ width: "auto", minHeight: 0, padding: "2px 8px", marginLeft: 6 }}
-                        disabled={busy}
-                        onClick={() => void act(() => api.jobs.removePart(id, part.id))}
-                      >
-                        remove
-                      </button>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-
-            {wouldVoid && !confirming ? (
-              <Note tone="warn" title="Before you add a part">
-                {preview?.warning}
-              </Note>
-            ) : null}
-
-            <label htmlFor="part">What did you replace?</label>
-            <input
-              id="part"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Gate motor capacitor"
+            <h3>Resolution report</h3>
+            <label htmlFor="found">What you found</label>
+            <textarea
+              id="found"
+              value={found}
+              disabled={busy}
+              placeholder="The gate motor hummed but did not move; the capacitor had failed."
+              onChange={(e) => setFound(e.target.value)}
             />
-            <label htmlFor="cost">Part cost (USD)</label>
-            <input
-              id="cost"
-              inputMode="decimal"
-              value={rands}
-              onChange={(e) => setRands(e.target.value.replace(/[^0-9.]/g, ""))}
-              placeholder="125.00"
+            <label htmlFor="resolution">How you resolved it</label>
+            <textarea
+              id="resolution"
+              value={resolution}
+              disabled={busy}
+              placeholder="Replaced the capacitor and tested ten open-close cycles."
+              onChange={(e) => setResolution(e.target.value)}
             />
-
-            <div className="actions">
-              {wouldVoid && !confirming ? (
-                <button
-                  className="danger"
-                  disabled={busy || description.trim().length < 2}
-                  onClick={() => setConfirming(true)}
-                >
-                  Add this part — it ends the client's warranty
-                </button>
-              ) : (
-                <button
-                  disabled={busy || description.trim().length < 2}
-                  onClick={() =>
-                    void act(async () => {
-                      await api.jobs.logPart(id, description.trim(), cost);
-                      setDescription("");
-                      setRands("");
-                      setConfirming(false);
-                    })
-                  }
-                >
-                  {busy ? <span className="spin" /> : null}
-                  {confirming ? "Yes — log the part" : "Log this part"}
-                </button>
-              )}
-              {confirming ? (
-                <button className="quiet" onClick={() => setConfirming(false)}>
-                  Cancel — no part needed
-                </button>
-              ) : null}
-            </div>
-
-            {confirming && preview?.if_you_add_a_part ? (
-              <Note tone="warn" title="This is what the client will be told">
-                {preview.if_you_add_a_part.reason}
-              </Note>
-            ) : null}
+            <label htmlFor="minutes">Time spent (minutes)</label>
+            <input
+              id="minutes"
+              inputMode="numeric"
+              value={minutes}
+              disabled={busy}
+              onChange={(e) => setMinutes(e.target.value.replace(/[^0-9]/g, ""))}
+            />
           </Card>
 
           <Card>
-            <h3>Finished?</h3>
+            <h3>Invoice</h3>
+            <InvoiceForm
+              fields={invoice}
+              onChange={setInvoice}
+              expectedCallOut={draft.call_out}
+              currency={draft.currency}
+              disabled={busy}
+            />
             <p className="muted">
-              Closing the job issues the invoice to the client and tells the admin.
+              Closing the job sends the invoice to the client and the admin. It cannot be
+              edited afterwards; the admin can void and reissue it.
             </p>
             <div className="actions">
-              <button
-                className="good"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    await api.jobs.close(id);
-                    navigate("/");
-                  })
-                }
-              >
-                {busy ? <span className="spin" /> : null} Close the job and issue the invoice
+              <button className="good" disabled={busy} onClick={() => void close()}>
+                {busy ? <span className="spin" /> : null} Close the job and send the invoice
               </button>
             </div>
           </Card>
         </>
       ) : null}
+
+      {fault.state !== "in_progress" ? <JobOutcome faultId={id} state={fault.state} /> : null}
 
       <Card>
         <h3>History</h3>

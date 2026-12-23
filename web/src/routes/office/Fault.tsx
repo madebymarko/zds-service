@@ -6,15 +6,14 @@ import {
   money,
   when,
   type FaultDetailOut,
-  type InvoiceOut,
   type PartOut,
 } from "../../api/client";
 import { Card, Loading, Note, Pill, STATE_WORDS } from "../../components/bits";
+import { JobOutcome } from "../../components/JobOutcome";
 
 export function OfficeFault() {
   const { id = "" } = useParams();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
-  const [invoice, setInvoice] = useState<InvoiceOut | null>(null);
   const [parts, setParts] = useState<PartOut[]>([]);
   const [technicians, setTechnicians] = useState<
     { id: string; name: string; open_jobs: number }[]
@@ -28,11 +27,6 @@ export function OfficeFault() {
     const detail = await api.faults.get(id);
     setFault(detail);
     setParts(await api.faults.parts(id));
-    try {
-      setInvoice(await api.invoices.forFault(id));
-    } catch {
-      setInvoice(null);
-    }
     if (detail.state === "reported" || detail.state === "assigned") {
       setTechnicians(await api.faults.technicians(id));
     }
@@ -141,9 +135,11 @@ export function OfficeFault() {
         </Card>
       ) : null}
 
+      <JobOutcome faultId={id} state={fault.state} />
+
       {parts.length > 0 ? (
         <Card>
-          <h3>Parts replaced</h3>
+          <h3>Parts logged under the old system</h3>
           <dl className="facts">
             {parts.map((part) => (
               <div key={part.id} style={{ display: "contents" }}>
@@ -152,36 +148,6 @@ export function OfficeFault() {
               </div>
             ))}
           </dl>
-          <Note tone="warn">
-            A part was replaced, so this is equipment failure rather than workmanship. The
-            warranty will not cover it.
-          </Note>
-        </Card>
-      ) : null}
-
-      {invoice ? (
-        <Card>
-          <h3>Invoice</h3>
-          <div className="total">
-            <strong>Total</strong>
-            <span className="amount">{money(invoice.total, invoice.currency)}</span>
-          </div>
-          <Note tone={invoice.warranty_applied ? "good" : "plain"}>
-            {invoice.reason_text}
-          </Note>
-          {!invoice.paid_at ? (
-            <div className="actions">
-              <button
-                className="quiet"
-                disabled={busy}
-                onClick={() => void act(() => api.invoices.markPaid(invoice.id))}
-              >
-                Mark as paid
-              </button>
-            </div>
-          ) : (
-            <p className="muted">Paid {when(invoice.paid_at)}.</p>
-          )}
         </Card>
       ) : null}
 

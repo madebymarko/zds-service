@@ -18,6 +18,11 @@ export type FaultDetailOut = Schemas["FaultDetailOut"];
 export type InstallationOut = Schemas["InstallationOut"];
 export type ChargeNoticeOut = Schemas["ChargeNoticeOut"];
 export type InvoiceOut = Schemas["InvoiceOut"];
+export type InvoiceDocumentOut = Schemas["InvoiceDocumentOut"];
+export type InvoiceDraftIn = Schemas["InvoiceDraftIn"];
+export type CloseJobIn = Schemas["CloseJobIn"];
+export type CloseDraftOut = Schemas["CloseDraftOut"];
+export type FaultReportOut = Schemas["FaultReportOut"];
 export type PartOut = Schemas["PartOut"];
 export type ChatStatusOut = Schemas["ChatStatusOut"];
 export type ClassifyOut = Schemas["ClassifyOut"];
@@ -116,21 +121,21 @@ export const api = {
     technicians: (id: string) =>
       get<{ id: string; name: string; open_jobs: number }[]>(`/faults/${id}/technicians`),
     parts: (id: string) => get<PartOut[]>(`/faults/${id}/parts`),
+    resolution: (id: string) => get<FaultReportOut>(`/faults/${id}/report`),
   },
   jobs: {
     mine: () => get<FaultOut[]>("/jobs/mine"),
     start: (faultId: string) => post<FaultOut>(`/faults/${faultId}/start`),
-    logPart: (faultId: string, description: string, part_cost: number) =>
-      post<PartOut>(`/faults/${faultId}/parts`, { description, part_cost }),
-    removePart: (faultId: string, partId: string) =>
-      request<{ ok: boolean }>(`/faults/${faultId}/parts/${partId}`, { method: "DELETE" }),
-    warrantyPreview: (faultId: string) =>
-      get<WarrantyPreview>(`/faults/${faultId}/warranty-preview`),
-    close: (faultId: string) => post<InvoiceOut>(`/faults/${faultId}/close`),
+    closeDraft: (faultId: string) => get<CloseDraftOut>(`/faults/${faultId}/close-draft`),
+    close: (faultId: string, body: CloseJobIn) =>
+      post<InvoiceOut>(`/faults/${faultId}/close`, body),
   },
   invoices: {
     list: () => get<InvoiceOut[]>("/invoices"),
     forFault: (faultId: string) => get<InvoiceOut>(`/faults/${faultId}/invoice`),
+    document: (invoiceId: string) => get<InvoiceDocumentOut>(`/invoices/${invoiceId}`),
+    reissue: (invoiceId: string, void_reason: string, invoice: InvoiceDraftIn) =>
+      post<InvoiceOut>(`/invoices/${invoiceId}/reissue`, { void_reason, invoice }),
     markPaid: (invoiceId: string) => post<InvoiceOut>(`/invoices/${invoiceId}/paid`),
   },
   chat: {
@@ -148,17 +153,6 @@ export const api = {
 export interface ChatTurn {
   role: "user" | "assistant";
   content: string;
-}
-
-export interface WarrantyPreview {
-  available: boolean;
-  site_name?: string;
-  installed_on?: string;
-  parts_logged?: number;
-  call_out_waived?: boolean;
-  as_things_stand?: { applied: boolean; reason: string };
-  if_you_add_a_part?: { applied: boolean; reason: string };
-  warning?: string | null;
 }
 
 /**
@@ -214,6 +208,21 @@ export async function streamChatReply(
     }
   }
   handlers.onDone();
+}
+
+/**
+ * What the technician types ("125.50") to integer cents, or null if it is not
+ * an amount. Parsed as text, never through a float.
+ */
+export function toCents(text: string): number | null {
+  const match = /^\s*(\d{1,7})(?:\.(\d{0,2}))?\s*$/.exec(text);
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+}
+
+/** Integer cents to what goes back in an input: 45000 -> "450.00". */
+export function toAmountText(cents: number): string {
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
 /** Money is integer minor units everywhere. Format it only for display. */

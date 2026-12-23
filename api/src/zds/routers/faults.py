@@ -7,7 +7,6 @@ own faults and a technician only their assignments. A guessed id is a 404.
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
@@ -27,7 +26,6 @@ from zds.domain.notice import charge_notice
 from zds.domain.states import Role, State
 from zds.models import Client, Fault, FaultTransition, Installation, Site, User
 from zds.schemas.billing import PartOut
-from zds.schemas.common import Ok
 from zds.schemas.faults import (
     AssignIn,
     ChargeNoticeOut,
@@ -153,6 +151,7 @@ async def get_fault(fault: ScopedFault, session: SessionDep) -> FaultDetailOut:
     return detail
 
 
+# Parts logged before Revision 2: read-only history. New parts are invoice lines.
 @router.get("/{fault_id}/parts", response_model=list[PartOut])
 async def list_parts(fault: ScopedFault, session: SessionDep) -> list[PartOut]:
     return [PartOut.model_validate(p) for p in await jobs.parts_for(session, fault.id)]
@@ -277,17 +276,6 @@ async def my_installations(user: CurrentUser, session: SessionDep) -> list[Insta
         )
         for installation, site in rows
     ]
-
-
-@router.delete("/{fault_id}/parts/{part_id}", response_model=Ok)
-async def remove_part(
-    part_id: uuid.UUID,
-    fault: ScopedFault,
-    user: CurrentUser,
-    session: SessionDep,
-) -> Ok:
-    await jobs.remove_part(session, fault=fault, actor=actor_for(user), part_id=part_id)
-    return Ok(message="Part removed.")
 
 
 __all__ = ["router"]

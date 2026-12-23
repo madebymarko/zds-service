@@ -12,13 +12,14 @@ export function OfficeInvoices() {
 
   if (!invoices) return <Loading what="Fetching invoices" />;
 
-  const outstanding = invoices.filter((i) => !i.paid_at);
+  const outstanding = invoices.filter((i) => !i.paid_at && !i.voided_at);
+  const live = invoices.filter((i) => !i.voided_at);
 
   return (
     <>
       <h2>Invoices</h2>
       <p className="lede">
-        {outstanding.length} outstanding of {invoices.length}.
+        {outstanding.length} outstanding of {live.length}.
       </p>
 
       {invoices.length === 0 ? (
@@ -28,14 +29,17 @@ export function OfficeInvoices() {
       ) : (
         <Card flush>
           {invoices.map((invoice) => (
-            <Link className="row" key={invoice.id} to={`/faults/${invoice.fault_id}`}>
+            <Link className="row" key={invoice.id} to={`/invoices/${invoice.id}`}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
                 <span className="title">{money(invoice.total, invoice.currency)}</span>
-                <span className={`pill ${invoice.paid_at ? "closed" : "quoted"}`}>
-                  {invoice.paid_at ? "paid" : "outstanding"}
+                <span
+                  className={`pill ${invoice.voided_at ? "cancelled" : invoice.paid_at ? "closed" : "assigned"}`}
+                >
+                  {invoice.voided_at ? "void" : invoice.paid_at ? "paid" : "outstanding"}
                 </span>
               </div>
               <div className="meta">
+                {invoice.replaces_id ? "Reissued · " : ""}
                 {invoice.warranty_applied ? "Under warranty · " : ""}
                 issued {when(invoice.issued_at)}
               </div>

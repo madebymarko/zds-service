@@ -104,6 +104,7 @@ async def transition(
     reason: str | None = None,
     assign_to: uuid.UUID | None = None,
     side_effect: SideEffect | None = None,
+    extra_payload: dict[str, Any] | None = None,
 ) -> TransitionResult:
     """Move a fault to ``to_state``, or raise.
 
@@ -165,6 +166,7 @@ async def transition(
             reason=reason,
             assign_to=assign_to,
             side_effect=side_effect,
+            extra_payload=extra_payload,
         )
 
         result = TransitionResult(
@@ -186,6 +188,7 @@ async def _apply(
     reason: str | None,
     assign_to: uuid.UUID | None = None,
     side_effect: SideEffect | None = None,
+    extra_payload: dict[str, Any] | None = None,
 ) -> None:
     """Steps 5 to 8, on a fault the caller has locked (or just created) and checked."""
     from_state = fault.state
@@ -224,6 +227,7 @@ async def _apply(
         "from_state": str(from_state),
         "to_state": str(to_state),
         "occurred_at": now.isoformat(),
+        **(extra_payload or {}),
     }
     if fault.assigned_to is not None:
         payload["technician"] = await session.scalar(

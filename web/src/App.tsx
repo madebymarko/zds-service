@@ -11,6 +11,7 @@ import { OfficeFault } from "./routes/office/Fault";
 import { OfficeInvoices } from "./routes/office/Invoices";
 import { TechJobs } from "./routes/tech/Jobs";
 import { TechJob } from "./routes/tech/Job";
+import { InvoicePage } from "./routes/Invoice";
 
 /** The three role-gated areas. The server scopes the data; this only routes. */
 function Areas() {
@@ -29,6 +30,7 @@ function Areas() {
             <Route path="/" element={<OfficeBoard />} />
             <Route path="/faults/:id" element={<OfficeFault />} />
             <Route path="/invoices" element={<OfficeInvoices />} />
+            <Route path="/invoices/:id" element={<InvoicePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -50,6 +52,7 @@ function Areas() {
           <Routes>
             <Route path="/" element={<TechJobs />} />
             <Route path="/faults/:id" element={<TechJob />} />
+            <Route path="/invoices/:id" element={<InvoicePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -64,6 +67,7 @@ function Areas() {
           <Route path="/" element={<ClientFaults />} />
           <Route path="/report" element={<ReportFault />} />
           <Route path="/faults/:id" element={<ClientFault />} />
+          <Route path="/invoices/:id" element={<InvoicePage />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -3,10 +3,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
   api,
-  money,
   when,
   type FaultDetailOut,
-  type InvoiceOut,
 } from "../../api/client";
 import {
   Card,
@@ -16,13 +14,13 @@ import {
   CLIENT_EVENT_WORDS,
   CLIENT_WORDS,
 } from "../../components/bits";
+import { JobOutcome } from "../../components/JobOutcome";
 
 export function ClientFault() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [fault, setFault] = useState<FaultDetailOut | null>(null);
   const [returnNotice, setReturnNotice] = useState<string | null>(null);
-  const [invoice, setInvoice] = useState<InvoiceOut | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [reopening, setReopening] = useState("");
@@ -32,11 +30,6 @@ export function ClientFault() {
     setFault(detail);
     if (detail.state === "closed") {
       setReturnNotice((await api.faults.chargeNotice(true)).text);
-    }
-    try {
-      setInvoice(await api.invoices.forFault(id));
-    } catch {
-      setInvoice(null);
     }
   }, [id]);
 
@@ -81,31 +74,13 @@ export function ClientFault() {
         </Card>
       ) : null}
 
-      {fault.charge_notice_text && !invoice ? (
+      {fault.charge_notice_text && fault.state !== "closed" ? (
         <Note tone="plain" title="What a visit may cost">
           {fault.charge_notice_text}
         </Note>
       ) : null}
 
-      {invoice ? (
-        <Card>
-          <h3>Invoice</h3>
-          <dl className="facts">
-            <dt>Call-out</dt>
-            <dd>{money(invoice.call_out_amount, invoice.currency)}</dd>
-            <dt>Parts</dt>
-            <dd>{money(invoice.parts_amount, invoice.currency)}</dd>
-          </dl>
-          <hr style={{ border: 0, borderTop: "1px solid var(--line)", margin: "12px 0" }} />
-          <div className="total">
-            <strong>Total</strong>
-            <span className="amount">{money(invoice.total, invoice.currency)}</span>
-          </div>
-          <Note tone={invoice.warranty_applied ? "good" : "plain"} title="How this was reached">
-            {invoice.reason_text}
-          </Note>
-        </Card>
-      ) : null}
+      <JobOutcome faultId={id} state={fault.state} />
 
       {fault.state === "closed" ? (
         <Card>

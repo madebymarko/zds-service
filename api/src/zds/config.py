@@ -39,7 +39,6 @@ class Settings(BaseSettings):
     vapid_private_key: str | None = None
     vapid_subject: str = "mailto:office@zds.example"
 
-    warranty_window_days: int = 30
     # NoDecode: pydantic-settings would otherwise JSON-decode this before the
     # validator below gets a chance, so a plain comma-separated CORS_ORIGINS
     # would fail to parse.

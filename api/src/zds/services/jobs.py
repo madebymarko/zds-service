@@ -1,81 +1,53 @@
-"""Working a job: logging parts, and the invoice the technician closes it with.
+"""Closing a job: the technician's report and invoice, and the admin's void and reissue.
 
-Interim, until Phase 11 of Revision 2: the invoice is still computed, from the
-standard rate the client's charge notice quoted and the parts logged, with the
-old warranty rule. Phase 11 replaces that with the invoice the technician
-writes. What has already changed is who closes: the technician, from
-``in_progress``, in one step.
+Revision 2, rule 2: the invoice is what the technician wrote. Closing is one
+request: the resolution report, the minutes spent, and the invoice lines. The
+fault moves to ``closed`` with both written in the same transaction, and the
+admin and the client are told. An issued invoice is never edited; the admin
+voids it and issues a replacement, keeping both.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from zds.config import Settings
-from zds.domain import pricing, warranty
-from zds.domain.errors import InvalidRequest, NotPermitted
+from zds.domain import invoicing
+from zds.domain.errors import InvalidRequest, NotFound, NotPermitted
+from zds.domain.notice import format_money
 from zds.domain.states import Role, State
-from zds.models import Fault, Installation, Invoice, PartReplaced
-from zds.services import charges
+from zds.models import Fault, FaultReport, Invoice, InvoiceLine, PartReplaced
+from zds.services import charges, outbox
 from zds.services.transitions import Actor, transition
 
 
-async def log_part(
-    session: AsyncSession,
-    *,
-    fault: Fault,
-    actor: Actor,
-    description: str,
-    part_cost: int,
-) -> PartReplaced:
-    """Record a part the technician replaced.
+@dataclass(frozen=True, slots=True)
+class InvoiceDraft:
+    """The invoice as the form submits it, before it is checked."""
 
-    **This is what voids the client's workmanship warranty.** The close-job
-    screen warns the technician before they get here.
-    """
-    if actor.role is not Role.technician:
-        raise NotPermitted("only the technician on the job logs parts")
-    if fault.assigned_to != actor.id:
-        raise NotPermitted("a technician may only work faults assigned to them")
-    if fault.state is not State.in_progress:
-        raise InvalidRequest(f"parts cannot be logged against a fault in {fault.state}")
-    if part_cost < 0:
-        raise InvalidRequest("a part cost cannot be negative")
-
-    part = PartReplaced(
-        fault_id=fault.id,
-        description=description,
-        part_cost=part_cost,
-        logged_by=actor.id,
-    )
-    session.add(part)
-    await session.commit()
-    return part
+    call_out: int
+    parts: Sequence[invoicing.Part]
+    warranty_applied: bool
+    reason: str | None
 
 
-async def remove_part(
-    session: AsyncSession, *, fault: Fault, actor: Actor, part_id: uuid.UUID
-) -> None:
-    """Undo a part logged by mistake, while the job is still open."""
-    if actor.role is not Role.technician or fault.assigned_to != actor.id:
-        raise NotPermitted("a technician may only work faults assigned to them")
-    if fault.state is not State.in_progress:
-        raise InvalidRequest(f"parts cannot be changed on a fault in {fault.state}")
+@dataclass(frozen=True, slots=True)
+class Expected:
+    """What the close form prefills: the call-out that needs no reason."""
 
-    part = await session.scalar(
-        select(PartReplaced).where(PartReplaced.id == part_id, PartReplaced.fault_id == fault.id)
-    )
-    if part is None:
-        raise InvalidRequest("no such part on this fault")
-    await session.delete(part)
-    await session.commit()
+    call_out: int
+    standard_rate: int
+    currency: str
+    reopened: bool
 
 
 async def parts_for(session: AsyncSession, fault_id: uuid.UUID) -> list[PartReplaced]:
+    """Parts logged before Revision 2. Read-only history."""
     rows = await session.scalars(
         select(PartReplaced)
         .where(PartReplaced.fault_id == fault_id)
@@ -84,77 +56,197 @@ async def parts_for(session: AsyncSession, fault_id: uuid.UUID) -> list[PartRepl
     return list(rows)
 
 
-async def close_job(
-    session: AsyncSession, *, fault: Fault, actor: Actor, settings: Settings
-) -> Invoice:
-    """The technician closes the job, and the invoice is issued with it.
+async def expected_charges(session: AsyncSession, fault: Fault) -> Expected:
+    """The standard rate the client's notice named, or 0 on a return visit.
 
-    The call-out is the standard rate in force on the day the fault was logged,
-    which is the rate the client's charge notice named.
+    The rate is the one in force on the day the fault was logged, which is the
+    rate the charge notice quoted.
     """
-    if fault.state is not State.in_progress:
-        raise InvalidRequest(f"a fault in {fault.state} cannot be closed")
-
-    # One invoice per fault. A second close would otherwise fail on the unique
-    # constraint as a 500 rather than as a stated rule.
-    already = await session.scalar(select(Invoice.id).where(Invoice.fault_id == fault.id))
-    if already is not None:
-        raise InvalidRequest("this fault has already been invoiced")
-
-    installed_on = await session.scalar(
-        select(Installation.installed_on).where(Installation.id == fault.installation_id)
-    )
-    if installed_on is None:
-        raise InvalidRequest("the fault's installation is missing an installation date")
-
-    resolved_at = datetime.now(UTC)
-    part_costs = [p.part_cost for p in await parts_for(session, fault.id)]
-
-    outcome = warranty.determine(
-        installed_on=installed_on,
-        resolved_on=resolved_at.date(),
-        parts_count=len(part_costs),
-        window_days=settings.warranty_window_days,
-    )
-
     logged_on = (fault.charge_notice_shown_at or fault.created_at).date()
     rate = await charges.standard_rate(session, logged_on)
     if rate is None:
         raise InvalidRequest(
             f"no fee schedule was in force on {logged_on.isoformat()}, so there is no "
-            "standard call-out to invoice"
+            "standard call-out to start the invoice from"
         )
-
-    totals = pricing.compute_invoice(
-        call_out_fee=rate.call_out_fee,
-        part_costs=part_costs,
-        warranty=outcome,
+    reopened = fault.parent_call_out_waived
+    return Expected(
+        call_out=invoicing.expected_call_out(rate.call_out_fee, reopened=reopened),
+        standard_rate=rate.call_out_fee,
         currency=rate.currency,
-        call_out_waived=fault.parent_call_out_waived,
+        reopened=reopened,
     )
 
+
+def _invoice_rows(
+    written: invoicing.WrittenInvoice,
+    *,
+    fault_id: uuid.UUID,
+    written_by: uuid.UUID,
+    replaces_id: uuid.UUID | None = None,
+) -> tuple[Invoice, list[InvoiceLine]]:
     invoice = Invoice(
+        id=uuid.uuid4(),
+        fault_id=fault_id,
+        call_out_amount=written.call_out_amount,
+        parts_amount=written.parts_amount,
+        total=written.total,
+        currency=written.currency,
+        warranty_applied=written.warranty_applied,
+        reason_text=written.reason_text,
+        written_by=written_by,
+        replaces_id=replaces_id,
+    )
+    lines = [
+        InvoiceLine(
+            invoice_id=invoice.id,
+            position=i,
+            kind=line.kind,
+            description=line.description,
+            amount=line.amount,
+        )
+        for i, line in enumerate(written.lines)
+    ]
+    return invoice, lines
+
+
+async def close_job(
+    session: AsyncSession,
+    *,
+    fault: Fault,
+    actor: Actor,
+    found: str,
+    resolution: str,
+    minutes_spent: int,
+    draft: InvoiceDraft,
+) -> Invoice:
+    """The technician closes the job with their report and invoice, in one transaction.
+
+    Two concurrent closes cannot both succeed: the transition locks the fault
+    and the second finds it ``closed``. The partial unique index on live
+    invoices backs that up.
+    """
+    if actor.role is not Role.technician or actor.id is None:
+        raise NotPermitted("only the technician on the job closes it")
+    if fault.state is not State.in_progress:
+        raise InvalidRequest(f"a fault in {fault.state} cannot be closed")
+    if not found.strip() or not resolution.strip():
+        raise InvalidRequest("say what you found and how you resolved it")
+    if minutes_spent < 0:
+        raise InvalidRequest("time spent cannot be negative")
+
+    expected = await expected_charges(session, fault)
+    written = invoicing.write(
+        call_out=draft.call_out,
+        parts=draft.parts,
+        warranty_applied=draft.warranty_applied,
+        reason=draft.reason,
+        expected_call_out=expected.call_out,
+        currency=expected.currency,
+    )
+    invoice, lines = _invoice_rows(written, fault_id=fault.id, written_by=actor.id)
+    report = FaultReport(
         fault_id=fault.id,
-        call_out_amount=totals.call_out_amount,
-        parts_amount=totals.parts_amount,
-        total=totals.total,
-        currency=totals.currency,
-        warranty_applied=totals.warranty_applied,
-        reason_text=totals.reason_text,
+        technician_id=actor.id,
+        found=found.strip(),
+        resolution=resolution.strip(),
+        minutes_spent=minutes_spent,
     )
 
-    async def add_invoice(session: AsyncSession, _fault: Fault) -> None:
-        session.add(invoice)
+    async def write_report_and_invoice(session: AsyncSession, _fault: Fault) -> None:
+        session.add_all([report, invoice])
+        await session.flush()
+        session.add_all(lines)
 
     await transition(
         session,
         fault_id=fault.id,
         to_state=State.closed,
         actor=actor,
-        reason="job closed and invoiced",
-        side_effect=add_invoice,
+        reason="job closed with the technician's report and invoice",
+        side_effect=write_report_and_invoice,
+        extra_payload={
+            "invoice_id": str(invoice.id),
+            "total": format_money(invoice.total, invoice.currency),
+        },
     )
     return invoice
+
+
+async def reissue_invoice(
+    session: AsyncSession,
+    *,
+    invoice_id: uuid.UUID,
+    actor: Actor,
+    void_reason: str,
+    draft: InvoiceDraft,
+) -> Invoice:
+    """The admin voids an invoice and issues its replacement, keeping both.
+
+    A paid invoice is refused: reissuing it would ask the client to pay again.
+    """
+    if actor.role is not Role.office or actor.id is None:
+        raise NotPermitted("only the admin voids and reissues invoices")
+    if not void_reason.strip():
+        raise InvalidRequest("say why the invoice is being voided")
+
+    if session.in_transaction():
+        await session.commit()
+    async with session.begin():
+        old = await session.scalar(
+            select(Invoice).where(Invoice.id == invoice_id).with_for_update()
+        )
+        if old is None:
+            raise NotFound("no such invoice")
+        if old.voided_at is not None:
+            raise InvalidRequest("this invoice is already void; reissue its replacement")
+        if old.paid_at is not None:
+            raise InvalidRequest("this invoice has been paid, so it cannot be voided")
+
+        fault = await session.scalar(select(Fault).where(Fault.id == old.fault_id))
+        assert fault is not None
+        expected = await expected_charges(session, fault)
+        written = invoicing.write(
+            call_out=draft.call_out,
+            parts=draft.parts,
+            warranty_applied=draft.warranty_applied,
+            reason=draft.reason,
+            expected_call_out=expected.call_out,
+            currency=old.currency,
+        )
+
+        old.voided_at = datetime.now(UTC)
+        old.voided_by = actor.id
+        old.void_reason = void_reason.strip()
+        # The void must reach the database before the replacement does, or the
+        # partial unique index sees two live invoices for the fault.
+        await session.flush()
+
+        new, lines = _invoice_rows(
+            written, fault_id=fault.id, written_by=actor.id, replaces_id=old.id
+        )
+        session.add(new)
+        await session.flush()
+        session.add_all(lines)
+
+        payload = {
+            "type": "invoice.reissued",
+            "fault_id": str(fault.id),
+            "invoice_id": str(new.id),
+            "voided_invoice_id": str(old.id),
+            "total": format_money(new.total, new.currency),
+        }
+        await outbox.enqueue_for_client(
+            session, client_id=fault.client_id, kind="invoice.reissued", payload=payload
+        )
+        channels = [outbox.OFFICE_CHANNEL, outbox.client_channel(fault.client_id)]
+        if old.written_by is not None and old.written_by != actor.id:
+            await outbox.enqueue(
+                session, kind="invoice.voided", payload=payload, target_user_id=old.written_by
+            )
+            channels.append(outbox.technician_channel(old.written_by))
+        await outbox.notify(session, channels, payload)
+    return new
 
 
 async def reopen(

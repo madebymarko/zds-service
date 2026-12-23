@@ -217,6 +217,13 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   logged, plus parts, with the old warranty rule.
 - **Phase 11: closing a job.** Fault report, time spent, technician-written invoice with
   lines, admin notification, void and reissue, and the print view.
+  *Done.* The automatic warranty rule (`domain/warranty.py`, `WARRANTY_WINDOW_DAYS`) and
+  the warranty preview are gone; `domain/invoicing.py` checks what the technician wrote.
+  Parts are invoice lines, entered on the close form; `parts_replaced` is read-only
+  history. Decisions made while building it: a **paid** invoice cannot be voided (the
+  replacement would ask the client to pay again); a database trigger enforces
+  immutability (only `paid_at` and the void columns may be set, once); on reissue the
+  reason starts empty, since the old one explained the old amounts.
 - **Phase 12: confirmation and feedback.** "Was it fixed?", reopen on No, ratings, and the
   admin feedback list.
 - **Phase 13: self-signup and sites.** Signup, adding sites and systems.
@@ -641,7 +648,6 @@ and assert the outcomes that matter:
 | `CHAT_MODEL` | Defaults to `claude-haiku-5-5` |
 | `EMAIL_DRIVER` | `console` prints sign-in codes to the log |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push |
-| `WARRANTY_WINDOW_DAYS` | Defaults to 30 |
 | `CORS_ORIGINS` | The client origin |
 
 ---
