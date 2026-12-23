@@ -6,7 +6,9 @@ only record where to send.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Header
 from sqlalchemy import select
 
 from zds.auth.deps import CurrentUser, SessionDep, SettingsDep
@@ -31,7 +33,8 @@ async def subscribe(
     body: SubscribeIn,
     user: CurrentUser,
     session: SessionDep,
-    user_agent: str | None = None,
+    # Which device this is ("Android Chrome", "iPhone"), for support only.
+    user_agent: Annotated[str | None, Header()] = None,
 ) -> Ok:
     """Register this browser, or revive it if the endpoint is already known."""
     existing = await session.scalar(
@@ -42,6 +45,7 @@ async def subscribe(
         existing.p256dh = body.keys.p256dh
         existing.auth = body.keys.auth
         existing.failed_at = None
+        existing.user_agent = user_agent
     else:
         session.add(
             PushSubscription(

@@ -49,28 +49,47 @@ self.addEventListener("push", (event) => {
   try {
     payload = (event.data?.json() ?? {}) as PushBody;
   } catch {
-    payload = { title: "ZDS", body: event.data?.text() ?? "There is an update." };
+    payload = {
+      title: "ZDS",
+      body: event.data?.text() ?? "There is an update.",
+    };
   }
 
+  // Tell any open window, so it re-fetches now rather than waiting on the
+  // live stream (which a network may hold back, or a phone may have suspended).
+  const tellOpenWindows = self.clients
+    .matchAll({ type: "window", includeUncontrolled: true })
+    .then((windows) =>
+      windows.forEach((w) =>
+        w.postMessage({ type: "push", kind: payload.kind }),
+      ),
+    );
+
   event.waitUntil(
-    self.registration.showNotification(payload.title ?? "ZDS", {
-      body: payload.body ?? "There is an update on your fault.",
-      icon: "/icon-192.png",
-      // Android draws the badge in the status bar as a single-colour mask, so
-      // it must be a white shape on transparency, not the full-colour icon.
-      badge: "/badge-96.png",
-      // The outbox row id. Delivery is at-least-once, so a repeat of the same
-      // notification replaces this one instead of stacking a second.
-      tag: payload.tag,
-      renotify: false,
-      data: { url: payload.url ?? "/" },
-    } as NotificationOptions),
+    Promise.all([
+      tellOpenWindows,
+      // Always shown, even with the app open: iOS cancels the subscription of a
+      // service worker that receives a push and shows nothing.
+      self.registration.showNotification(payload.title ?? "ZDS", {
+        body: payload.body ?? "There is an update on your fault.",
+        icon: "/icon-192.png",
+        // Android draws the badge in the status bar as a single-colour mask, so
+        // it must be a white shape on transparency, not the full-colour icon.
+        badge: "/badge-96.png",
+        // The outbox row id. Delivery is at-least-once, so a repeat of the same
+        // notification replaces this one instead of stacking a second.
+        tag: payload.tag,
+        renotify: false,
+        data: { url: payload.url ?? "/" },
+      } as NotificationOptions),
+    ]),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = (event.notification.data as { url?: string } | undefined)?.url ?? "/";
+  const target =
+    (event.notification.data as { url?: string } | undefined)?.url ?? "/";
 
   event.waitUntil(
     (async () => {
@@ -101,14 +120,17 @@ interface SubscriptionChangeEvent extends ExtendableEvent {
   readonly newSubscription: PushSubscription | null;
 }
 
-self.addEventListener("pushsubscriptionchange", ((event: SubscriptionChangeEvent) => {
+self.addEventListener("pushsubscriptionchange", ((
+  event: SubscriptionChangeEvent,
+) => {
   event.waitUntil(
     (async () => {
       const subscription =
         event.newSubscription ??
         (await self.registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: event.oldSubscription?.options.applicationServerKey ?? undefined,
+          applicationServerKey:
+            event.oldSubscription?.options.applicationServerKey ?? undefined,
         }));
       const body = JSON.stringify(subscription.toJSON());
       await fetch("/api/push/subscribe", {
