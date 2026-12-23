@@ -82,12 +82,42 @@ async function subscribeAndSave(): Promise<void> {
     await subscription.unsubscribe();
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: key,
-  });
+  subscription ??= await subscribeWithRetry(registration, key, public_key);
   const { endpoint, keys } = keysOf(subscription);
   await api.push.subscribe(endpoint, keys);
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * iOS's push service sometimes fails the first request on a device ("Failed
+ * due to internal service error", an AbortError) and succeeds moments later,
+ * so try a few times, once with the key as text, which Safari also accepts.
+ * The last error is reported with its name, so a failure can be diagnosed.
+ */
+async function subscribeWithRetry(
+  registration: ServiceWorkerRegistration,
+  key: Uint8Array<ArrayBuffer>,
+  keyText: string,
+): Promise<PushSubscription> {
+  const attempts: (Uint8Array<ArrayBuffer> | string)[] = [key, key, keyText];
+  let last: unknown = null;
+  for (const [i, applicationServerKey] of attempts.entries()) {
+    if (i > 0) await pause(1500 * i);
+    try {
+      return await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    } catch (error) {
+      last = error;
+      // A refusal is final; only a service failure is worth repeating.
+      if (error instanceof DOMException && error.name === "NotAllowedError") break;
+    }
+  }
+  const name = last instanceof DOMException ? last.name : "Error";
+  const message = last instanceof Error ? last.message : String(last);
+  throw new Error(`The phone's push service refused: ${name}: ${message}`);
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array) {
