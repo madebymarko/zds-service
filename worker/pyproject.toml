@@ -14,3 +14,8 @@ packages = ["src/worker"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+# uv resolves the API from the sibling project. The Docker image installs the
+# API first and pip ignores this table, so the image build is unchanged.
+[tool.uv.sources]
+zds-api = { path = "../api", editable = true }
