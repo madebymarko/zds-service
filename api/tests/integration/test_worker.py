@@ -252,6 +252,61 @@ class TestDeadSubscriptions:
         assert fake.sent == []
 
 
+class TestOneDeviceFailing:
+    """A person with several devices, one of which the push service refuses."""
+
+    async def test_a_refused_device_does_not_make_the_others_alert_twice(
+        self, sessions, seeded, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        user_id, android = await given_a_subscription(sessions, "office@zds.example")
+        _, iphone = await given_a_subscription(sessions, "office@zds.example")
+        row_id = await given_an_outbox_row(sessions, user_id, kind="fault.assigned")
+
+        sent: list[str] = []
+
+        def send(endpoint: Any, body: str, message_id: str, settings: Settings) -> None:
+            if endpoint.endpoint == iphone:
+                raise WebPushFailure(403)  # Apple: BadJwtToken
+            sent.append(endpoint.endpoint)
+
+        monkeypatch.setattr(worker, "send_one", send)
+        monkeypatch.setattr(worker, "WebPushException", WebPushFailure)
+
+        await worker.drain_once(worker_settings())
+        state = await outbox_state(sessions, row_id)
+        assert state["delivered_at"] is not None, "delivered to the device that took it"
+        assert "403" in (state["last_error"] or ""), "the refusal is kept on the row"
+
+        await worker.drain_once(worker_settings())
+        assert sent == [android], "the Android device got it exactly once"
+
+    async def test_a_refusal_on_every_device_is_not_retried(
+        self, sessions, seeded, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A 403 will be a 403 next time too; retrying only delays the record."""
+        user_id, _ = await given_a_subscription(sessions, "office@zds.example")
+        row_id = await given_an_outbox_row(sessions, user_id, kind="fault.assigned")
+
+        fake = FakePushService()
+        fake.fail_with = WebPushFailure(403)
+        monkeypatch.setattr(worker, "send_one", fake.send)
+        monkeypatch.setattr(worker, "WebPushException", WebPushFailure)
+
+        await worker.drain_once(worker_settings())
+        state = await outbox_state(sessions, row_id)
+        assert state["delivered_at"] is not None
+        assert state["attempts"] == 0
+
+
+def test_a_placeholder_vapid_contact_is_spotted() -> None:
+    assert worker.placeholder_subject("mailto:office@zds.example")
+    assert worker.placeholder_subject("https://localhost")
+    assert worker.placeholder_subject("https://zds.example/")
+    assert worker.placeholder_subject(None)
+    assert not worker.placeholder_subject("mailto:support@zds.co.zw")
+    assert not worker.placeholder_subject("https://service.zds.co.zw")
+
+
 class TestClaiming:
     async def test_two_workers_do_not_claim_the_same_row(
         self, sessions, seeded, monkeypatch: pytest.MonkeyPatch

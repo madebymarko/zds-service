@@ -298,25 +298,52 @@ async def deliver(session: AsyncSession, message: Claimed, settings: Settings) -
         return
 
     body = notification_body(message)
-    errors: list[str] = []
+    sent = 0
+    transient: list[str] = []
+    permanent: list[str] = []
 
     for target in targets:
         try:
             await asyncio.to_thread(send_one, target, body, message.id, settings)
+            sent += 1
         except WebPushException as exc:
             status = getattr(exc.response, "status_code", None)
             if status in (404, 410):
                 log.info("subscription %s is gone (%s); retiring it", target.id, status)
                 await retire_endpoint(session, target.id)
                 continue
-            errors.append(f"{target.endpoint[:40]}…: {status or exc}")
+            reason = getattr(exc.response, "text", "") or ""
+            line = f"{target.endpoint[:40]}…: {status or exc} {reason[:80]}".rstrip()
+            # 429 and 5xx may pass; any other 4xx (a bad VAPID token, say) will
+            # fail the same way every time, so retrying only repeats the alert.
+            if status is None or status == 429 or status >= 500:
+                transient.append(line)
+            else:
+                permanent.append(line)
+                log.warning("push refused for subscription %s: %s", target.id, line)
         except Exception as exc:
-            errors.append(f"{target.endpoint[:40]}…: {exc}")
+            transient.append(f"{target.endpoint[:40]}…: {exc}")
 
-    if errors:
-        await schedule_retry(session, message, "; ".join(errors))
+    # Retry only when nothing got through and trying again could help. Once any
+    # device has it, a retry would resend to that device too: a repeat alert.
+    if transient and not sent:
+        await schedule_retry(session, message, "; ".join(transient + permanent))
     else:
-        await mark_delivered(session, message.id)
+        failed = transient + permanent
+        await mark_delivered(session, message.id, note="; ".join(failed) if failed else None)
+
+
+def placeholder_subject(subject: str | None) -> bool:
+    """A VAPID contact on a reserved domain, which Apple's push service refuses."""
+    host = (subject or "").removeprefix("mailto:").removeprefix("https://").split("/")[0]
+    host = host.rsplit("@", 1)[-1].split(":")[0].lower()
+    reserved = (".example", ".test", ".invalid", ".localhost", ".local")
+    return (
+        not host
+        or host in {"localhost", "example.com"}
+        or host.endswith(reserved)
+        or ("." not in host)
+    )
 
 
 async def mark_delivered(session: AsyncSession, message_id: str, note: str | None = None) -> None:
@@ -428,6 +455,14 @@ async def run() -> None:
         log.warning(
             "  VAPID keys are not set, so pushes cannot be delivered. The loop still runs "
             "and rows stay queued; generate keys with `npx web-push generate-vapid-keys`."
+        )
+
+    if settings.push_enabled and placeholder_subject(settings.vapid_subject):
+        log.warning(
+            "  VAPID_SUBJECT is %s. Apple rejects a placeholder domain with 403 "
+            "BadJwtToken, so iPhones get nothing. Set it to your real site "
+            "(https://...) or a real mailto: address.",
+            settings.vapid_subject,
         )
 
     stopping = asyncio.Event()
