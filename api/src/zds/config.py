@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     chat_max_turns: int = 12
     chat_max_tokens: int = 1024
     # Job cards are written by the worker, never on a request path.
-    job_card_model: str = "claude-opus-5-5"
+    job_card_model: str = "claude-haiku-5-5"
     job_card_timeout_seconds: float = 60.0
     chat_conversation_token_cap: int = 24_000
 

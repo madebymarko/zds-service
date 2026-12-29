@@ -72,7 +72,7 @@ async def test_a_good_reply_is_used_and_the_request_is_shaped_right(
     text = await job_card.summarise(FACTS, settings())
     assert text == "Farai replaced the gate motor's failed capacitor."
     sent = FakeClient.sent
-    assert sent["model"] == "claude-opus-5-5"
+    assert sent["model"] == "claude-haiku-5-5"
     assert sent["fallbacks"] == "default"
     assert sent["betas"] == [job_card.FALLBACK_BETA]
     assert "<work_done>\nReplaced the capacitor.\n</work_done>" in sent["messages"][0]["content"]

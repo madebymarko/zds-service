@@ -18,3 +18,6 @@ web/src/api/generated/
 .env
 *.local
 *.tsbuildinfo
+
+# Personal developer cheatsheet (kept in the private dev-cheatsheets repo)
+CHEATSHEET.md

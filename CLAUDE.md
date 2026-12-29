@@ -111,7 +111,8 @@ uv run alembic upgrade head               # or `downgrade base` to start over
 uv run pytest tests/unit                  # no database needed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src/zds/domain
-DATABASE_URL=postgresql+asyncpg://zds:zds@localhost:5432/zds_test uv run pytest tests/integration
+# PYTHONPATH: two of these test files import the worker.
+PYTHONPATH=../worker/src DATABASE_URL=postgresql+asyncpg://zds:zds@localhost:5432/zds_test uv run pytest tests/integration
 uv run python -m zds.seed                 # idempotent
 uv run python -m zds.vapid                # a VAPID key pair for Web Push
 

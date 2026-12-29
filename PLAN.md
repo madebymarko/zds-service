@@ -256,7 +256,7 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   *Done.* Closing a job or filing an installation adds a `job_card` outbox row with no
   target user (`target_user_id` is nullable only for that kind, by a check constraint).
   The worker runs a second loop for these, one row at a time, so a model call never
-  delays a push. `JOB_CARD_MODEL` (default `claude-opus-5-5`, low effort, server-side
+  delays a push. `JOB_CARD_MODEL` (default `claude-haiku-5-5`, low effort, server-side
   refusal fallbacks) writes the text and is told not to state money or time; the card
   shows those from the database. No key, an API error, a timeout, a refusal or a reply
   naming money falls back to the template. Writing is idempotent per subject. The admin
