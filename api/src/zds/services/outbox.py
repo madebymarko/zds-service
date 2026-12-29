@@ -34,6 +34,11 @@ def technician_channel(user_id: uuid.UUID) -> str:
 
 OFFICE_CHANNEL = "zds:office"
 
+#: Outbox kinds the worker sends as email, to ``target_user_id``. Every kind that
+#: starts ``email.`` is skipped by the push loop.
+EMAIL_CLIENT_INVITE = "email.client_invite"
+EMAIL_TECHNICIAN_INVITE = "email.technician_invite"
+
 
 async def enqueue(
     session: AsyncSession,

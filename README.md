@@ -19,6 +19,7 @@ admin sees everything as it happens.
 
 **Admin**
 - Watches a live board of faults and can reassign or cancel them
+- Adds technicians, sets their skills and deactivates them
 - Sees every invoice, and can void and reissue one
 - Reads client feedback, installation reports and job cards
 
@@ -39,7 +40,7 @@ technician has the right skill. Reopening creates a new child fault that carries
 |---|---|
 | API | Python 3.13, FastAPI, SQLAlchemy 2 (async), Alembic |
 | Database | PostgreSQL 17, which is also the job queue and the live-update channel |
-| Worker | A Python process that sends push notifications and writes job cards |
+| Worker | A Python process that sends push notifications and invitations, and writes job cards |
 | Web | React 19, TypeScript, Vite, `vite-plugin-pwa` |
 | AI | Claude, for the fault chatbot and job card summaries (optional) |
 
@@ -88,7 +89,8 @@ npm run dev            # http://localhost:5173
 
 ### Signing in
 
-There are no passwords. Enter an email and a six-digit code is printed in the API terminal.
+There are no passwords. Enter an email and a six-digit code is printed in the API terminal, or
+emailed once email is set up. Codes for the accounts below are always printed.
 The seed data creates these accounts:
 
 | Role | Email |
@@ -99,9 +101,11 @@ The seed data creates these accounts:
 
 ### Optional features
 
-Both are off until configured in `.env`, and the app works without them.
+All are off until configured in `.env`, and the app runs without them.
 
 - **Chatbot and AI job cards:** set `ANTHROPIC_API_KEY`.
+- **Email:** set `EMAIL_DRIVER=smtp`, `EMAIL_FROM`, the `SMTP_*` values and `APP_URL`. Then test it
+  with `uv run python -m zds.email you@your-domain.com` from `api/`.
 - **Push notifications:** run `uv run python -m zds.vapid` from `api/`, copy both keys into
   `.env`, and set `VAPID_SUBJECT` to a real domain. Apple rejects placeholder domains.
 
@@ -149,7 +153,7 @@ Run `unset DATABASE_URL` afterwards, or the API will use the test database in th
 
 ```
 api/       FastAPI app, database models, migrations and tests
-worker/    Push notifications and job cards
+worker/    Push notifications, invitations and job cards
 web/       React PWA: client, admin and technician screens
 infra/     Docker Compose for local development
 PLAN.md    Full specification. "Revision 2" is the current one
@@ -158,5 +162,4 @@ CLAUDE.md  Short version of the rules and conventions
 
 ## Status
 
-The app runs locally. Before it can go live it still needs real email delivery (sign-in codes
-only print to the API log) and a production deployment.
+The app runs locally. Before it can go live it still needs a production deployment.

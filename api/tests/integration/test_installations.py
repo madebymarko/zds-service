@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
+from worker import main as worker
 
+from tests.integration.conftest import make_settings
 from tests.integration.test_accounts import signup_body
 from tests.integration.test_api import app_client, sign_in
 
@@ -50,11 +52,14 @@ async def outbox_kinds(sessions) -> list[tuple[str, str]]:  # type: ignore[no-un
 
 class TestEnrolment:
     async def test_a_report_enrols_the_client_and_invites_them(
-        self, api: AsyncClient, sessions, caplog: pytest.LogCaptureFixture
+        self,
+        api: AsyncClient,
+        sessions,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:  # type: ignore[no-untyped-def]
         await sign_in(api, TECH, sessions)
-        with caplog.at_level(logging.WARNING, logger="zds.email"):
-            filed = await api.post("/installation-reports", json=report_body())
+        filed = await api.post("/installation-reports", json=report_body())
         assert filed.status_code == 201, filed.text
         report = filed.json()
         assert report["enrolled_client"] is True
@@ -63,7 +68,12 @@ class TestEnrolment:
         assert sorted(s["kind"] for s in report["systems"]) == ["alarm", "cctv"]
         assert {s["source"] for s in report["systems"]} == {"zds"}
         assert {s["installed_on"] for s in report["systems"]} == {date.today().isoformat()}
-        assert "ZDS invitation for Lindiwe Ncube" in caplog.text
+
+        monkeypatch.setattr(worker, "get_sessionmaker", lambda: sessions)
+        with caplog.at_level(logging.WARNING, logger="zds.email"):
+            assert await worker.send_email_once(make_settings()) == 1
+        assert "Hello Lindiwe Ncube" in caplog.text
+        assert "Farai has finished your installation" in caplog.text
 
         kinds = await outbox_kinds(sessions)
         assert ("installation.filed", "office") in kinds

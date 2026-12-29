@@ -39,6 +39,9 @@ export type InstallationReportOut = Schemas["InstallationReportOut"];
 export type ClientSummaryOut = Schemas["ClientSummaryOut"];
 export type JobCardOut = Schemas["JobCardOut"];
 export type WeekOut = Schemas["WeekOut"];
+export type TechnicianIn = Schemas["TechnicianIn"];
+export type TechnicianUpdateIn = Schemas["TechnicianUpdateIn"];
+export type TechnicianOut = Schemas["TechnicianOut"];
 export type ClassifyOut = Schemas["ClassifyOut"];
 export type State = FaultOut["state"];
 export type Role = Me["role"];
@@ -88,6 +91,9 @@ const post = <T,>(path: string, body?: unknown) =>
     method: "POST",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+
+const patch = <T,>(path: string, body: unknown) =>
+  request<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
 export const api = {
   auth: {
@@ -174,6 +180,12 @@ export const api = {
   jobCards: {
     list: () => get<JobCardOut[]>("/job-cards"),
     week: (of?: string) => get<WeekOut>(`/job-cards/week${of ? `?of=${of}` : ""}`),
+  },
+  technicians: {
+    list: () => get<TechnicianOut[]>("/technicians"),
+    add: (body: TechnicianIn) => post<TechnicianOut>("/technicians", body),
+    update: (id: string, body: TechnicianUpdateIn) =>
+      patch<TechnicianOut>(`/technicians/${id}`, body),
   },
   feedback: {
     give: (faultId: string, body: FaultFeedbackIn) =>

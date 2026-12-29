@@ -261,6 +261,17 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   shows those from the database. No key, an API error, a timeout, a refusal or a reply
   naming money falls back to the template. Writing is idempotent per subject. The admin
   is notified; `/job-cards/week` gives per-technician totals.
+- **Phase 16: real email.** Asked for by the owner on 2026-12-29.
+  *Done.* `EMAIL_DRIVER=smtp` sends through the `SMTP_*` account (Zoho). Sign-in codes go
+  from the API just after the response, so timing does not reveal who has an account; they
+  are not queued, because only a code's hash is stored. Invitations are `email.*` outbox
+  rows, sent by a third worker loop with retries. Reserved domains (`.example`) are always
+  printed, never sent. The per-IP limit no longer trusts an address the caller supplies.
+- **Phase 17: technicians.** Asked for by the owner on 2026-12-29.
+  *Done.* The admin adds a technician (name, email, skills), who is invited by email,
+  changes their name and skills, and deactivates or reactivates them, at `/technicians`
+  from the account page. Deactivating signs them out and is refused while they hold open
+  jobs. The email cannot be changed: it is how they sign in. Nobody is ever deleted.
 
 Required integration tests replacing §10's warranty and quote tests:
 - `POST /faults` without the charge notice is refused, and with it the fault lands
@@ -676,7 +687,9 @@ and assert the outcomes that matter:
 | `SESSION_SECRET` | HMAC key for the session cookie. Generate a real one for production |
 | `ANTHROPIC_API_KEY` | For the fault-logging chatbot. Without it the app still works — faults route to the office for manual quoting |
 | `CHAT_MODEL` | Defaults to `claude-haiku-5-5` |
-| `EMAIL_DRIVER` | `console` prints sign-in codes to the log |
+| `EMAIL_DRIVER` | `console` prints email to the log; `smtp` sends it |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`, `EMAIL_FROM_NAME` | The sending account |
+| `APP_URL` | Where links in emails point |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push |
 | `CORS_ORIGINS` | The client origin |
 

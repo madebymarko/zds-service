@@ -31,7 +31,6 @@ services:
       SESSION_SECRET: dev-only-not-a-real-secret
       # Local dev is plain http, and a Secure cookie will not travel over it.
       SECURE_COOKIES: "false"
-      EMAIL_DRIVER: console
       CORS_ORIGINS: http://localhost:5173
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
     # ANTHROPIC_API_KEY, CHAT_MODEL and the VAPID keys come from the repo-root

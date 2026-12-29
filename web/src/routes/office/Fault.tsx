@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   ApiError,
   api,
@@ -109,8 +109,8 @@ export function OfficeFault() {
           {overriding && others.length === 0 ? (
             <Note tone="plain">
               Nobody else can take this one: {fault.assigned_to_name} is the only technician
-              with the {fault.installation?.kind} skill. Add the skill to another technician
-              first.
+              with the {fault.installation?.kind} skill. <Link to="/technicians">Add the skill to
+              another technician</Link> first.
             </Note>
           ) : null}
           <select

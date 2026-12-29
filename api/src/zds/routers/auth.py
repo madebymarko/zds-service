@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Request, Response
 from sqlalchemy.exc import IntegrityError
 
 from zds.auth import otp
@@ -23,9 +23,18 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _client_ip(request: Request) -> str | None:
+    """The caller's address, for rate limiting.
+
+    Cloudflare sets ``CF-Connecting-IP`` itself, replacing anything the caller
+    sent. In ``X-Forwarded-For`` only the last entry was added by our proxy; the
+    earlier ones are whatever the caller claimed.
+    """
+    cloudflare = request.headers.get("cf-connecting-ip")
+    if cloudflare:
+        return cloudflare.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else None
 
 
@@ -33,18 +42,20 @@ def _client_ip(request: Request) -> str | None:
 async def request_code(
     body: RequestCodeIn,
     request: Request,
+    background: BackgroundTasks,
     session: SessionDep,
     settings: SettingsDep,
 ) -> RequestCodeOut:
     """Always 200, whether or not the address belongs to an account.
 
-    Rate limited per email and per IP. Do not leak account existence.
+    Rate limited per email and per IP. Do not leak account existence: the mail
+    goes after the response, so a known address does not answer more slowly.
     """
     issued = await otp.request_code(
         session, email=str(body.email), settings=settings, ip=_client_ip(request)
     )
     if issued.code is not None:
-        await send_sign_in_code(issued.email, issued.code, settings)
+        background.add_task(send_sign_in_code, issued.email, issued.code, settings)
     return RequestCodeOut()
 
 
@@ -52,6 +63,7 @@ async def request_code(
 async def signup(
     body: SignUpIn,
     request: Request,
+    background: BackgroundTasks,
     session: SessionDep,
     settings: SettingsDep,
 ) -> SignUpOut:
@@ -101,7 +113,7 @@ async def signup(
 
     issued = await otp.request_code(session, email=str(body.email), settings=settings, ip=ip)
     if issued.code is not None:
-        await send_sign_in_code(issued.email, issued.code, settings)
+        background.add_task(send_sign_in_code, issued.email, issued.code, settings)
     return SignUpOut()
 
 

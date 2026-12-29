@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { Card } from "../../components/bits";
 import { InstallCard, NotificationsCard } from "../../components/Device";
 import { useSession } from "../../session";
 import { ClientSites } from "./Sites";
@@ -18,6 +20,19 @@ export function Account() {
       </p>
 
       {me?.role === "client" ? <ClientSites /> : null}
+      {me?.role === "office" ? (
+        <Card>
+          <h3>Technicians</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            Add a technician, choose what they work on, or deactivate one.
+          </p>
+          <div className="actions">
+            <Link className="btn" to="/technicians">
+              Manage technicians
+            </Link>
+          </div>
+        </Card>
+      ) : null}
       <NotificationsCard />
       <InstallCard />
 

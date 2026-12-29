@@ -59,7 +59,10 @@ A client never closes one.
   (`reopened_from`, `parent_call_out_waived`) which carries the work and the waived
   call-out; the parent moves to `reopened` only to record that it happened and is
   refused any further transition. One live invoice per fault (voided ones are kept).
-- Do not use `BackgroundTasks` for push delivery — it dies with the process.
+- Do not use `BackgroundTasks` for push delivery — it dies with the process. The same goes
+  for invitations, which are `email.*` outbox rows. Sign-in codes are the one exception:
+  only their hash is stored, so they cannot be queued, and the person can ask again.
+- Do not delete a user. Deactivate them (`is_active`), so their past work keeps its author.
 - Do not mutate or delete `fee_schedules` rows. Since the technician sets the call-out,
   they supply only the currency invoices are written in.
 - Do not edit an issued invoice. Void and reissue. A database trigger refuses anything
@@ -87,12 +90,12 @@ api/src/zds/
   models/      SQLAlchemy models
   schemas/     Pydantic request/response models
   services/    transitions (the ONLY place faults change state) · outbox · assignment · charges
-               · jobs · feedback · accounts · installations · job_cards
-  routers/     auth · faults · jobs · invoices · feedback · sites · installations · job_cards
-               · chat · events (SSE) · push
+               · jobs · feedback · accounts · installations · technicians · job_cards
+  routers/     auth · faults · jobs · invoices · feedback · sites · installations · technicians
+               · job_cards · chat · events (SSE) · push
   auth/        OTP issue/verify · session cookie · role deps
   chat/        Anthropic client, troubleshooting knowledge, classification
-worker/        outbox drain loop (push) and the job card loop
+worker/        three outbox loops: push, job cards, email
 web/           Vite PWA: client · office · tech
 infra/         terraform · compose
 ```
@@ -115,6 +118,7 @@ uv run mypy --strict src/zds/domain
 PYTHONPATH=../worker/src DATABASE_URL=postgresql+asyncpg://zds:zds@localhost:5432/zds_test uv run pytest tests/integration
 uv run python -m zds.seed                 # idempotent
 uv run python -m zds.vapid                # a VAPID key pair for Web Push
+uv run python -m zds.email you@domain     # send a test email with the SMTP settings
 
 cd ../worker
 uv run python -m worker.main              # the outbox drain loop
@@ -143,4 +147,6 @@ Secrets live in a gitignored repo-root `.env`. Compose reads it into the API and
 and `Settings` reads it as `../.env` so `uv run` from `api/` finds the same file.
 Without `ANTHROPIC_API_KEY` the chatbot is off and faults are classified by the office —
 the charge is unaffected, since the fee comes from the fee schedule. Without the VAPID
-keys push is off. Both are supported paths, and both are tested.
+keys push is off. Both are supported paths, and both are tested. With `EMAIL_DRIVER=console`
+emails are printed: sign-in codes in the API log, invitations in the worker log. The `.example`
+seed accounts are always printed, even with `EMAIL_DRIVER=smtp`.

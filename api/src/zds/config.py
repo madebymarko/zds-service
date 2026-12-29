@@ -10,17 +10,32 @@ rather than crashing the worker.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+RESERVED_DOMAINS = (".example", ".test", ".invalid", ".localhost", ".local")
+
+
+def is_reserved_domain(address: str) -> bool:
+    """Whether an address is on a domain that can never receive mail."""
+    host = address.rsplit("@", 1)[-1].strip().lower()
+    return host in {"localhost", "example.com", "example.org", "example.net"} or host.endswith(
+        RESERVED_DOMAINS
+    )
 
 
 class Settings(BaseSettings):
     # Two candidates, nearest last so it wins: the repo-root ``.env`` holds the
     # shared local secrets, and running ``uv run uvicorn`` from ``api/`` must
     # still find it. An ``api/.env`` overrides it for a one-off.
-    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"),
+        extra="ignore",
+        # A validation error must not print the other settings: some are secrets.
+        hide_input_in_errors=True,
+    )
 
     database_url: str = "postgresql+asyncpg://zds:zds@localhost:5432/zds"
     session_secret: str = "dev-only-not-a-real-secret"
@@ -36,7 +51,14 @@ class Settings(BaseSettings):
 
     email_driver: Literal["console", "smtp"] = "console"
     email_from: str = "no-reply@zds.example"
-    smtp_url: str | None = None
+    email_from_name: str = "ZDS Service"
+    smtp_host: str | None = None
+    smtp_port: int = 465
+    """465 is TLS from the start; any other port upgrades with STARTTLS."""
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    app_url: str | None = None
+    """Where people open the app. Links in emails point here."""
 
     vapid_public_key: str | None = None
     vapid_private_key: str | None = None
@@ -67,6 +89,31 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def _smtp_is_complete(self) -> Self:
+        """Refuse to start half configured, rather than fail at the first sign-in."""
+        if self.email_driver != "smtp":
+            return self
+        password = self.smtp_password.get_secret_value() if self.smtp_password else ""
+        missing = [
+            name
+            for name, value in (
+                ("SMTP_HOST", self.smtp_host),
+                ("SMTP_USERNAME", self.smtp_username),
+                ("SMTP_PASSWORD", password),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"EMAIL_DRIVER=smtp also needs {', '.join(missing)}")
+        if is_reserved_domain(self.email_from):
+            raise ValueError("EMAIL_DRIVER=smtp needs EMAIL_FROM to be a real address")
+        return self
+
+    @property
+    def public_url(self) -> str | None:
+        return self.app_url or (self.cors_origins[0] if self.cors_origins else None)
 
     @property
     def chat_enabled(self) -> bool:

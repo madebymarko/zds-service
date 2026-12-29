@@ -11,6 +11,7 @@ import { OfficeBoard } from "./routes/office/Board";
 import { OfficeFault } from "./routes/office/Fault";
 import { OfficeInvoices } from "./routes/office/Invoices";
 import { OfficeFeedback } from "./routes/office/Feedback";
+import { OfficeTechnicians } from "./routes/office/Technicians";
 import { TechJobs } from "./routes/tech/Jobs";
 import { TechJob } from "./routes/tech/Job";
 import { InvoicePage } from "./routes/Invoice";
@@ -38,6 +39,7 @@ function Areas() {
             <Route path="/invoices" element={<OfficeInvoices />} />
             <Route path="/invoices/:id" element={<InvoicePage />} />
             <Route path="/feedback" element={<OfficeFeedback />} />
+            <Route path="/technicians" element={<OfficeTechnicians />} />
             <Route path="/installations" element={<Installations />} />
             <Route path="/installations/:id" element={<InstallationPage />} />
             <Route path="/job-cards" element={<JobCards />} />

@@ -50,8 +50,6 @@ class Filed:
     client: Client
     site: Site
     systems: list[Installation]
-    invite: User | None
-    """The new client's user, to invite once the transaction commits."""
 
 
 def _kind_words(kinds: list[InstallationKind]) -> str:
@@ -205,4 +203,11 @@ async def file_report(
     )
     await outbox.notify(session, [outbox.OFFICE_CHANNEL, outbox.client_channel(client.id)], payload)
     job_cards.enqueue(session, subject_kind="installation", subject_id=report.id)
-    return Filed(report=report, client=client, site=site, systems=installed, invite=invite)
+    if invite is not None:
+        await outbox.enqueue(
+            session,
+            kind=outbox.EMAIL_CLIENT_INVITE,
+            payload={"technician": technician.name},
+            target_user_id=invite.id,
+        )
+    return Filed(report=report, client=client, site=site, systems=installed)

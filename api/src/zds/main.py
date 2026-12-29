@@ -30,6 +30,7 @@ from zds.routers import (
     jobs,
     push,
     sites,
+    technicians,
 )
 
 logging.basicConfig(
@@ -49,7 +50,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         "  chatbot       %s", "on" if settings.chat_enabled else "OFF — faults go to the office"
     )
     log.info("  web push      %s", "on" if settings.push_enabled else "off")
-    log.info("  sign-in codes %s", settings.email_driver)
+    if settings.email_driver == "smtp":
+        log.info("  email         sent from %s via %s", settings.email_from, settings.smtp_host)
+    else:
+        log.info("  email         printed here, not sent (EMAIL_DRIVER=console)")
     if settings.session_secret == "dev-only-not-a-real-secret":
         log.warning("  SESSION_SECRET is the development placeholder. Do not deploy this.")
     yield
@@ -95,6 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(invoices.router)
     app.include_router(feedback.router)
     app.include_router(sites.router)
+    app.include_router(technicians.router)
     app.include_router(installations.router)
     app.include_router(job_cards.router)
     app.include_router(chat.router)

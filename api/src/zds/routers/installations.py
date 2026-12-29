@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from zds.auth.deps import CurrentUser, SessionDep, SettingsDep, require_role
 from zds.domain.errors import InvalidRequest, NotFound, NotPermitted
 from zds.domain.states import Role
-from zds.email import send_invitation
 from zds.models import (
     Client,
     Feedback,
@@ -172,10 +171,6 @@ async def file_report(
         raise InvalidRequest(
             "that email already has a ZDS account: pick the client from the list instead"
         ) from exc
-    if filed.invite is not None:
-        await send_invitation(
-            filed.invite.email, name=filed.invite.name, technician=user.name, settings=settings
-        )
     return (await _out(session, [filed.report]))[0]
 
 

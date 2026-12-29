@@ -20,6 +20,9 @@ endpoint is marked ``failed_at`` and never tried again.
 **Job cards** ride the same table as ``job_card`` rows with no target user. A
 second loop in this process claims those one at a time and writes the card
 (Claude, or the template), so a slow model call never holds up a push.
+
+**Emails** (invitations) are ``email.*`` rows, sent by a third loop for the same
+reason: a slow mail server holds up nothing else.
 """
 
 from __future__ import annotations
@@ -40,10 +43,11 @@ from pywebpush import WebPushException, webpush
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from zds import email as mailer
 from zds.chat.job_card import summarise
 from zds.config import Settings, get_settings
 from zds.db import dispose_engine, get_sessionmaker
-from zds.services import job_cards
+from zds.services import job_cards, outbox
 
 logging.basicConfig(
     level=logging.INFO,
@@ -168,6 +172,7 @@ async def claim(session: AsyncSession, limit: int = BATCH_SIZE) -> list[Claimed]
                   AND available_at <= now()
                   AND attempts < :max_attempts
                   AND kind <> 'job_card'
+                  AND kind NOT LIKE 'email.%'
                 ORDER BY available_at
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
@@ -428,6 +433,71 @@ async def write_job_card_once(settings: Settings, summariser: Any = summarise) -
     return 1
 
 
+async def claim_email(session: AsyncSession) -> tuple[Claimed, str, str] | None:
+    """Take one due ``email.*`` row, with the address and name to send it to."""
+    row = (
+        await session.execute(
+            text(
+                """
+                SELECT o.id, o.kind, o.payload, o.target_user_id, o.attempts, u.email, u.name
+                FROM notification_outbox o
+                JOIN users u ON u.id = o.target_user_id
+                WHERE o.delivered_at IS NULL
+                  AND o.available_at <= now()
+                  AND o.attempts < :max_attempts
+                  AND o.kind LIKE 'email.%'
+                ORDER BY o.available_at
+                LIMIT 1
+                FOR UPDATE OF o SKIP LOCKED
+                """
+            ),
+            {"max_attempts": MAX_ATTEMPTS},
+        )
+    ).first()
+    if row is None:
+        return None
+    message = Claimed(
+        id=str(row[0]),
+        kind=row[1],
+        payload=row[2] if isinstance(row[2], dict) else json.loads(row[2]),
+        target_user_id=str(row[3]),
+        attempts=row[4],
+    )
+    return message, row[5], row[6]
+
+
+def compose_email(message: Claimed, address: str, name: str, settings: Settings) -> mailer.Mail:
+    if message.kind == outbox.EMAIL_CLIENT_INVITE:
+        technician = message.payload.get("technician") or "ZDS"
+        return mailer.client_invitation(
+            address, name=name, technician=technician, settings=settings
+        )
+    if message.kind == outbox.EMAIL_TECHNICIAN_INVITE:
+        return mailer.technician_invitation(address, name=name, settings=settings)
+    raise ValueError(f"no email is written for {message.kind}")
+
+
+async def send_email_once(settings: Settings, sender: Any = mailer.send) -> int:
+    """Send at most one email. Returns 1 if a row was handled, else 0."""
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session, session.begin():
+        claimed = await claim_email(session)
+        if claimed is None:
+            return 0
+        message, address, name = claimed
+        try:
+            await sender(compose_email(message, address, name, settings), settings)
+        except Exception as exc:
+            if mailer.is_permanent(exc):
+                log.warning("email %s to %s was refused: %s", message.id, address, exc)
+                await mark_delivered(session, message.id, note=f"refused: {exc}"[:2000])
+            else:
+                await schedule_retry(session, message, f"email: {exc}")
+            return 1
+        await mark_delivered(session, message.id)
+    return 1
+
+
 async def _loop(name: str, once: Any, stopping: asyncio.Event) -> None:
     while not stopping.is_set():
         try:
@@ -482,6 +552,7 @@ async def run() -> None:
         await asyncio.gather(
             _loop("push", lambda: drain_once(settings), stopping),
             _loop("job cards", lambda: write_job_card_once(settings), stopping),
+            _loop("email", lambda: send_email_once(settings), stopping),
         )
     finally:
         await dispose_engine()
