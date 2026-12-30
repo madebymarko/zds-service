@@ -28,9 +28,10 @@ import smtplib
 import ssl
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from email.headerregistry import Address
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import format_datetime, make_msgid
 
 from zds.config import Settings, get_settings, is_reserved_domain
 
@@ -89,6 +90,10 @@ class Mail:
                 'style="background:#1d4ed8;color:#ffffff;padding:12px 20px;border-radius:10px;'
                 f'text-decoration:none;font-weight:600">{html.escape(self.link_text)}</a></p>'
             )
+        if not self.automatic and not self.unsubscribe_page:
+            # One person writing to another. Boxed and styled like a newsletter,
+            # spam filters are more likely to treat it as one.
+            return f"<!doctype html><html><body>{body}</body></html>"
         if self.unsubscribe_page:
             body += (
                 '<p style="margin:24px 0 0;font-size:13px;color:#475569">'
@@ -190,7 +195,7 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message["From"] = Address(settings.email_from_name, addr_spec=settings.email_from)
     message["To"] = Address(addr_spec=mail.to)
     message["Subject"] = mail.subject
-    message["Date"] = formatdate(localtime=False)
+    message["Date"] = format_datetime(datetime.now(UTC))
     message["Message-ID"] = make_msgid(domain=settings.email_from.rsplit("@", 1)[-1])
     if mail.automatic:
         message["Auto-Submitted"] = "auto-generated"

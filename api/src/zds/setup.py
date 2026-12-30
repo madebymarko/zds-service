@@ -20,8 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from zds.db import dispose_engine, get_sessionmaker
 from zds.domain.states import Role
 from zds.models import FeeSchedule, User
-from zds.seed import CALL_OUT_FEE_CENTS, CURRENCY
 from zds.services import accounts
+
+CALL_OUT_FEE_CENTS = 3_000
+"""USD 30.00, in cents. The owner's rate, 2026-12-30."""
+
+CURRENCY = "USD"
 
 
 async def set_up(session: AsyncSession, *, email: str, name: str) -> list[str]:

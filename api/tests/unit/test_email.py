@@ -194,3 +194,5 @@ def test_a_message_to_the_list_can_be_unsubscribed_from() -> None:
     assert personal["List-Unsubscribe"] is None
     assert personal["Auto-Submitted"] is None
     assert "nsubscribe" not in personal.as_string()
+    assert "background" not in personal.as_string()  # an ordinary email, not a newsletter
+    assert personal["Date"].endswith("+0000")
