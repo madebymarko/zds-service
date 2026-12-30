@@ -22,6 +22,7 @@ from zds.routers import (
     admins,
     auth,
     chat,
+    clients,
     events,
     faults,
     feedback,
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(sites.router)
     app.include_router(technicians.router)
     app.include_router(admins.router)
+    app.include_router(clients.router)
     app.include_router(installations.router)
     app.include_router(job_cards.router)
     app.include_router(chat.router)

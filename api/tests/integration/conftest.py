@@ -71,6 +71,7 @@ async def session(connection: AsyncConnection) -> AsyncIterator[AsyncSession]:
 
 
 TRANSACTIONAL_TABLES = (
+    "client_messages",
     "otp_codes",
     "job_cards",
     "push_subscriptions",

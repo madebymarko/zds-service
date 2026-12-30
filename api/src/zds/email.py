@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import smtplib
 import ssl
 import sys
@@ -37,6 +38,7 @@ log = logging.getLogger("zds.email")
 
 TIMEOUT_SECONDS = 20
 IMPLICIT_TLS_PORT = 465
+WHY_LISTED = "You are getting this because you are a ZDS client."
 RULE = "  ───────────────────────────────────────────────"
 
 
@@ -49,6 +51,11 @@ class Mail:
     """Shown large, after the first paragraph."""
     link: str | None = None
     link_text: str = "Open ZDS"
+    automatic: bool = True
+    """False for one a person wrote."""
+    unsubscribe_page: str | None = None
+    unsubscribe_post: str | None = None
+    """For mail to the whole list: a page to open, and an address mail apps post to."""
 
     @property
     def text(self) -> str:
@@ -59,12 +66,14 @@ class Mail:
         parts.extend(rest)
         if self.link:
             parts.append(f"{self.link_text}: {self.link}")
+        if self.unsubscribe_page:
+            parts.append(f"--\n{WHY_LISTED}\nUnsubscribe: {self.unsubscribe_page}")
         return "\n\n".join(parts) + "\n"
 
     @property
     def html(self) -> str:
         def p(words: str) -> str:
-            return f'<p style="margin:0 0 16px">{html.escape(words)}</p>'
+            return f'<p style="margin:0 0 16px">{html.escape(words).replace(chr(10), "<br>")}</p>'
 
         first, *rest = self.paragraphs
         body = p(first)
@@ -79,6 +88,12 @@ class Mail:
                 f'<p style="margin:24px 0"><a href="{html.escape(self.link, quote=True)}" '
                 'style="background:#1d4ed8;color:#ffffff;padding:12px 20px;border-radius:10px;'
                 f'text-decoration:none;font-weight:600">{html.escape(self.link_text)}</a></p>'
+            )
+        if self.unsubscribe_page:
+            body += (
+                '<p style="margin:24px 0 0;font-size:13px;color:#475569">'
+                f'{WHY_LISTED} <a href="{html.escape(self.unsubscribe_page, quote=True)}">'
+                "Unsubscribe</a></p>"
             )
         return (
             '<!doctype html><html><body style="margin:0;padding:24px;background:#f8fafc">'
@@ -149,6 +164,27 @@ def admin_invitation(email: str, *, name: str, settings: Settings) -> Mail:
     )
 
 
+def client_message(
+    email: str, *, subject: str, body: str, unsubscribe_token: str | None, settings: Settings
+) -> Mail:
+    """What an admin wrote, word for word. A token means it went to the whole list."""
+    paragraphs = tuple(p.strip() for p in re.split(r"\n\s*\n", body.replace("\r\n", "\n").strip()))
+    site = settings.public_url
+    listed = unsubscribe_token is not None and site is not None
+    return Mail(
+        to=email,
+        subject=subject,
+        paragraphs=paragraphs,
+        automatic=False,
+        unsubscribe_page=f"{site}/unsubscribe?token={unsubscribe_token}" if listed else None,
+        unsubscribe_post=(
+            f"{site}/api/mailing/unsubscribe/one-click?token={unsubscribe_token}"
+            if listed
+            else None
+        ),
+    )
+
+
 def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message = EmailMessage()
     message["From"] = Address(settings.email_from_name, addr_spec=settings.email_from)
@@ -156,7 +192,11 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message["Subject"] = mail.subject
     message["Date"] = formatdate(localtime=False)
     message["Message-ID"] = make_msgid(domain=settings.email_from.rsplit("@", 1)[-1])
-    message["Auto-Submitted"] = "auto-generated"
+    if mail.automatic:
+        message["Auto-Submitted"] = "auto-generated"
+    if mail.unsubscribe_post:
+        message["List-Unsubscribe"] = f"<{mail.unsubscribe_post}>"
+        message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     message.set_content(mail.text)
     message.add_alternative(mail.html, subtype="html")
     return message

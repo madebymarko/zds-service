@@ -39,6 +39,12 @@ export type InstallationReportOut = Schemas["InstallationReportOut"];
 export type ClientSummaryOut = Schemas["ClientSummaryOut"];
 export type JobCardOut = Schemas["JobCardOut"];
 export type WeekOut = Schemas["WeekOut"];
+export type ClientOut = Schemas["ClientOut"];
+export type ClientDetailOut = Schemas["ClientDetailOut"];
+export type ClientUpdateIn = Schemas["ClientUpdateIn"];
+export type SiteUpdateIn = Schemas["SiteUpdateIn"];
+export type MessageIn = Schemas["MessageIn"];
+export type MessageOut = Schemas["MessageOut"];
 export type AdminIn = Schemas["AdminIn"];
 export type AdminUpdateIn = Schemas["AdminUpdateIn"];
 export type AdminOut = Schemas["AdminOut"];
@@ -183,6 +189,20 @@ export const api = {
   jobCards: {
     list: () => get<JobCardOut[]>("/job-cards"),
     week: (of?: string) => get<WeekOut>(`/job-cards/week${of ? `?of=${of}` : ""}`),
+  },
+  clients: {
+    list: () => get<ClientOut[]>("/clients/directory"),
+    get: (id: string) => get<ClientDetailOut>(`/clients/${id}`),
+    update: (id: string, body: ClientUpdateIn) => patch<ClientDetailOut>(`/clients/${id}`, body),
+    updateSite: (id: string, body: SiteUpdateIn) => patch<SiteOut>(`/sites/${id}`, body),
+    /** Returns the emails written to this client, newest first. */
+    email: (id: string, body: MessageIn) =>
+      post<MessageOut[]>(`/clients/${id}/messages`, body),
+  },
+  mailing: {
+    list: () => get<MessageOut[]>("/mailing"),
+    send: (body: MessageIn) => post<MessageOut[]>("/mailing", body),
+    unsubscribe: (token: string) => post<{ ok: boolean }>("/mailing/unsubscribe", { token }),
   },
   admins: {
     list: () => get<AdminOut[]>("/admins"),

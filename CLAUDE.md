@@ -62,6 +62,8 @@ A client never closes one.
 - Do not use `BackgroundTasks` for push delivery — it dies with the process. The same goes
   for invitations, which are `email.*` outbox rows. Sign-in codes are the one exception:
   only their hash is stored, so they cannot be queued, and the person can ask again.
+- Do not send mail to all clients in a burst. It shares the mail account that sends sign-in
+  codes; use `services/clients.send_message`, which spaces it out and honours unsubscribes.
 - Do not delete a user. Deactivate them (`is_active`), so their past work keeps its author.
 - Do not mutate or delete `fee_schedules` rows. Since the technician sets the call-out,
   they supply only the currency invoices are written in.

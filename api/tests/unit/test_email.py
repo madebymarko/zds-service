@@ -168,3 +168,29 @@ def test_a_caller_cannot_choose_their_own_ip(headers: dict[str, str], expected: 
         }
     )
     assert _client_ip(request) == expected
+
+
+def test_a_message_to_the_list_can_be_unsubscribed_from() -> None:
+    def written(token: str | None) -> EmailMessage:
+        mail = mailer.client_message(
+            "a@b.com",
+            subject="Hours",
+            body="Line one\nline <two>\n\nBye",
+            unsubscribe_token=token,
+            settings=settings(),
+        )
+        return mailer.build_message(mail, settings())
+
+    listed = written("tok")
+    page = "https://app.zds-mail.com/unsubscribe?token=tok"
+    post = "https://app.zds-mail.com/api/mailing/unsubscribe/one-click?token=tok"
+    assert listed["List-Unsubscribe"] == f"<{post}>"
+    assert listed["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    html = listed.get_body(("html",)).get_content()  # type: ignore[union-attr]
+    assert page in html
+    assert "Line one<br>line &lt;two&gt;" in html
+
+    personal = written(None)
+    assert personal["List-Unsubscribe"] is None
+    assert personal["Auto-Submitted"] is None
+    assert "nsubscribe" not in personal.as_string()

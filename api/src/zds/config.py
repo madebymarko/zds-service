@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     app_url: str | None = None
     """Where people open the app. Links in emails point here."""
 
+    mailing_interval_seconds: int = 30
+    """Between emails to the whole client list. The same mail account sends sign-in
+    codes, and mail providers block an account that sends in bursts."""
+
     vapid_public_key: str | None = None
     vapid_private_key: str | None = None
     vapid_subject: str = "mailto:office@zds.example"

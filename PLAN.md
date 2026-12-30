@@ -279,6 +279,13 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   and Caddy (`infra/deploy`). This replaces §7's EC2, Terraform and Cloudflare for now.
   `zds.setup` gives an empty live database its call-out fee and first admin; the demo seed
   never runs there.
+- **Phase 19: clients.** Asked for by the owner on 2026-12-30.
+  *Done.* The admin searches clients at `/clients`, sees their contact details, sites, faults
+  and emails, and corrects their details and site addresses. Changing a client's email changes
+  their sign-in. The admin can email one client, or everyone on the mailing list: one copy
+  each through the outbox, `MAILING_INTERVAL_SECONDS` apart (30), because the same Zoho
+  account sends sign-in codes and Zoho blocks bulk senders. List emails carry a signed
+  unsubscribe link; `clients.unsubscribed_at` never stops codes or personal emails.
 
 Required integration tests replacing §10's warranty and quote tests:
 - `POST /faults` without the charge notice is refused, and with it the fault lands

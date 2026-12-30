@@ -36,7 +36,14 @@ export function SystemsPicker({
   );
 }
 
-export function SystemList({ systems }: { systems: SystemOut[] }) {
+export function SystemList({
+  systems,
+  addedBy = "you",
+}: {
+  systems: SystemOut[];
+  /** Who added a system ZDS did not install, as the reader would say it. */
+  addedBy?: string;
+}) {
   if (systems.length === 0) return <p className="muted">No systems yet.</p>;
   return (
     <ul className="plain">
@@ -47,7 +54,7 @@ export function SystemList({ systems }: { systems: SystemOut[] }) {
             {" · "}
             {system.source === "zds"
               ? `installed by ZDS${system.installed_on ? ` on ${system.installed_on}` : ""}`
-              : "added by you"}
+              : `added by ${addedBy}`}
           </span>
         </li>
       ))}

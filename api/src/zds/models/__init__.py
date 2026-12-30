@@ -17,6 +17,7 @@ from zds.models.faults import Fault, FaultTransition
 from zds.models.feedback import Feedback, FeedbackSubject
 from zds.models.installations import InstallationReport
 from zds.models.job_cards import JobCard
+from zds.models.messages import ClientMessage
 from zds.models.notifications import NotificationOutbox, OtpCode, PushSubscription
 from zds.models.org import (
     Client,
@@ -30,6 +31,7 @@ from zds.models.org import (
 __all__ = [
     "Base",
     "Client",
+    "ClientMessage",
     "Fault",
     "FaultReport",
     "FaultTransition",

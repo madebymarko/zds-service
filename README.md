@@ -19,6 +19,7 @@ admin sees everything as it happens.
 
 **Admin**
 - Watches a live board of faults and can reassign or cancel them
+- Finds and edits clients, and emails one of them or the whole mailing list
 - Adds technicians and other admins, sets technicians' skills, and deactivates accounts
 - Sees every invoice, and can void and reissue one
 - Reads client feedback, installation reports and job cards

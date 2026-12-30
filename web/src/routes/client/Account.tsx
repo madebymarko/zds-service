@@ -22,6 +22,19 @@ export function Account() {
       {me?.role === "client" ? <ClientSites /> : null}
       {me?.role === "office" ? (
         <Card>
+          <h3>Clients</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            See and edit clients' details, and email one of them or all of them.
+          </p>
+          <div className="actions">
+            <Link className="btn" to="/clients">
+              Manage clients
+            </Link>
+          </div>
+        </Card>
+      ) : null}
+      {me?.role === "office" ? (
+        <Card>
           <h3>Technicians</h3>
           <p className="muted" style={{ margin: 0 }}>
             Add a technician, choose what they work on, or deactivate one.

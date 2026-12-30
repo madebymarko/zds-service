@@ -11,6 +11,9 @@ import { OfficeBoard } from "./routes/office/Board";
 import { OfficeFault } from "./routes/office/Fault";
 import { OfficeInvoices } from "./routes/office/Invoices";
 import { OfficeFeedback } from "./routes/office/Feedback";
+import { Unsubscribe } from "./routes/Unsubscribe";
+import { OfficeClient } from "./routes/office/Client";
+import { OfficeClients } from "./routes/office/Clients";
 import { OfficeAdmins } from "./routes/office/Admins";
 import { OfficeTechnicians } from "./routes/office/Technicians";
 import { TechJobs } from "./routes/tech/Jobs";
@@ -41,6 +44,8 @@ function Areas() {
             <Route path="/invoices/:id" element={<InvoicePage />} />
             <Route path="/feedback" element={<OfficeFeedback />} />
             <Route path="/technicians" element={<OfficeTechnicians />} />
+            <Route path="/clients" element={<OfficeClients />} />
+            <Route path="/clients/:id" element={<OfficeClient />} />
             <Route path="/admins" element={<OfficeAdmins />} />
             <Route path="/installations" element={<Installations />} />
             <Route path="/installations/:id" element={<InstallationPage />} />
@@ -183,6 +188,8 @@ function Tabs({
 }
 
 export function App() {
+  // Opened from an email, by someone who may not be signed in.
+  if (useLocation().pathname === "/unsubscribe") return <Unsubscribe />;
   return (
     <div className="app">
       <SessionProvider>

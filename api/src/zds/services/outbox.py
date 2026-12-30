@@ -39,6 +39,13 @@ OFFICE_CHANNEL = "zds:office"
 EMAIL_CLIENT_INVITE = "email.client_invite"
 EMAIL_TECHNICIAN_INVITE = "email.technician_invite"
 EMAIL_ADMIN_INVITE = "email.admin_invite"
+EMAIL_CLIENT_MESSAGE = "email.client_message"
+
+#: The note on a mailing-list email skipped because the client had left the list.
+UNSUBSCRIBED = "unsubscribed"
+
+#: After this many failures the worker gives up on a row.
+MAX_ATTEMPTS = 8
 
 
 async def enqueue(

@@ -44,6 +44,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from zds import email as mailer
+from zds.auth import unsubscribe
 from zds.chat.job_card import summarise
 from zds.config import Settings, get_settings
 from zds.db import dispose_engine, get_sessionmaker
@@ -58,7 +59,7 @@ log = logging.getLogger("zds.worker")
 
 BATCH_SIZE = 20
 IDLE_SLEEP_SECONDS = 2.0
-MAX_ATTEMPTS = 8
+MAX_ATTEMPTS = outbox.MAX_ATTEMPTS
 BACKOFF_CAP_SECONDS = 3600
 
 #: Human-readable text per outbox kind. The payload carries the ids; this is
@@ -433,15 +434,17 @@ async def write_job_card_once(settings: Settings, summariser: Any = summarise) -
     return 1
 
 
-async def claim_email(session: AsyncSession) -> tuple[Claimed, str, str] | None:
-    """Take one due ``email.*`` row, with the address and name to send it to."""
+async def claim_email(session: AsyncSession) -> tuple[Claimed, str, str, bool] | None:
+    """Take one due ``email.*`` row: the address, the name, and whether they left the list."""
     row = (
         await session.execute(
             text(
                 """
-                SELECT o.id, o.kind, o.payload, o.target_user_id, o.attempts, u.email, u.name
+                SELECT o.id, o.kind, o.payload, o.target_user_id, o.attempts, u.email, u.name,
+                       c.unsubscribed_at IS NOT NULL
                 FROM notification_outbox o
                 JOIN users u ON u.id = o.target_user_id
+                LEFT JOIN clients c ON c.id = u.client_id
                 WHERE o.delivered_at IS NULL
                   AND o.available_at <= now()
                   AND o.attempts < :max_attempts
@@ -463,7 +466,7 @@ async def claim_email(session: AsyncSession) -> tuple[Claimed, str, str] | None:
         target_user_id=str(row[3]),
         attempts=row[4],
     )
-    return message, row[5], row[6]
+    return message, row[5], row[6], row[7]
 
 
 def compose_email(message: Claimed, address: str, name: str, settings: Settings) -> mailer.Mail:
@@ -476,6 +479,17 @@ def compose_email(message: Claimed, address: str, name: str, settings: Settings)
         return mailer.technician_invitation(address, name=name, settings=settings)
     if message.kind == outbox.EMAIL_ADMIN_INVITE:
         return mailer.admin_invitation(address, name=name, settings=settings)
+    if message.kind == outbox.EMAIL_CLIENT_MESSAGE:
+        payload = message.payload
+        return mailer.client_message(
+            address,
+            subject=payload["subject"],
+            body=payload["body"],
+            unsubscribe_token=(
+                unsubscribe.issue(payload["client_id"], settings) if payload["to_all"] else None
+            ),
+            settings=settings,
+        )
     raise ValueError(f"no email is written for {message.kind}")
 
 
@@ -486,7 +500,10 @@ async def send_email_once(settings: Settings, sender: Any = mailer.send) -> int:
         claimed = await claim_email(session)
         if claimed is None:
             return 0
-        message, address, name = claimed
+        message, address, name, unsubscribed = claimed
+        if unsubscribed and message.payload.get("to_all"):
+            await mark_delivered(session, message.id, note=outbox.UNSUBSCRIBED)
+            return 1
         try:
             await sender(compose_email(message, address, name, settings), settings)
         except Exception as exc:

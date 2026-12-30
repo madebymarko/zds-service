@@ -57,6 +57,8 @@ services:
       disable: true
     environment:
       DATABASE_URL: postgresql+asyncpg://zds:zds@db:5432/zds
+      # The same as the API's: the worker signs unsubscribe links the API checks.
+      SESSION_SECRET: dev-only-not-a-real-secret
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:office@zds.example}
     env_file:
       - path: ../../.env
