@@ -277,6 +277,8 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   Nobody can deactivate themselves, so one always remains. The live trial runs at
   https://zds.codepoint.space on one Lightsail server (1 GB, eu-west-2) with Docker Compose
   and Caddy (`infra/deploy`). This replaces §7's EC2, Terraform and Cloudflare for now.
+  The server is shared with the hotspot hub (repo `codepoint-mikhmon-basic`,
+  https://hub.codepoint.space): ZDS's Caddy also serves the sites in `/opt/zds/sites`.
   `zds.setup` gives an empty live database its call-out fee and first admin; the demo seed
   never runs there.
 - **Phase 19: clients.** Asked for by the owner on 2026-12-30.

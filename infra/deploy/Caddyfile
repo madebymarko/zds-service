@@ -37,3 +37,7 @@
 		file_server
 	}
 }
+
+# Other sites on this server, one file each in /opt/zds/sites. Their own repos put
+# them there; none is needed for this one to run.
+import /etc/caddy/sites/*.caddy
