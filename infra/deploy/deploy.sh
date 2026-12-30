@@ -4,14 +4,16 @@
 set -euo pipefail
 host="${ZDS_HOST:-ubuntu@zds.codepoint.space}"
 key="${ZDS_KEY:-$HOME/.ssh/zds_lightsail}"
+# The server is known by its name, even when ZDS_HOST is its IP address.
+remote() { ssh -i "$key" -o HostKeyAlias=zds.codepoint.space -o ConnectTimeout=15 "$host" "$@"; }
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || echo "Note: uncommitted changes are not deployed."
 echo "Deploying $(git log -1 --format='%h %s') to $host"
 
-git archive HEAD | ssh -i "$key" "$host" '
+git archive HEAD | remote '
   set -e
   rm -rf /opt/zds/next && mkdir /opt/zds/next && tar -x -C /opt/zds/next'
-ssh -i "$key" "$host" '
+remote '
   set -e
   cd /opt/zds
   rm -rf app && mv next app
