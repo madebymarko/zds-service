@@ -8,11 +8,12 @@
 		-Server
 	}
 
-	# The API's own documentation is for development.
-	@docs path /api/docs* /api/redoc* /api/openapi.json
-	respond @docs 404
-
 	handle_path /api/* {
+		# The API's own documentation is for development. (/api is already gone
+		# from the path here.)
+		@docs path /docs* /redoc* /openapi.json
+		respond @docs 404
+
 		reverse_proxy api:8000 {
 			# Pass live updates (/events) on as they happen.
 			flush_interval -1
