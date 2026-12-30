@@ -19,6 +19,7 @@ from zds.config import get_settings
 from zds.db import dispose_engine
 from zds.domain.errors import DomainError
 from zds.routers import (
+    admins,
     auth,
     chat,
     events,
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
     app.include_router(feedback.router)
     app.include_router(sites.router)
     app.include_router(technicians.router)
+    app.include_router(admins.router)
     app.include_router(installations.router)
     app.include_router(job_cards.router)
     app.include_router(chat.router)

@@ -21,8 +21,6 @@ from zds.models import Fault, TechnicianSkill, User
 from zds.services import accounts, outbox
 from zds.services.assignment import OPEN_STATES
 
-EMAIL_TAKEN = "that email already has a ZDS account"
-
 
 @dataclass(frozen=True, slots=True)
 class Technician:
@@ -101,7 +99,7 @@ async def add_technician(
     ``IntegrityError`` the caller turns into the same message.
     """
     if await accounts.user_by_email(session, email) is not None:
-        raise InvalidRequest(EMAIL_TAKEN)
+        raise InvalidRequest(accounts.EMAIL_TAKEN)
     user = User(email=accounts.normalise_email(email), name=name, role=Role.technician)
     session.add(user)
     await session.flush()

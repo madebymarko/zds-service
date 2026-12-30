@@ -134,6 +134,21 @@ def technician_invitation(email: str, *, name: str, settings: Settings) -> Mail:
     )
 
 
+def admin_invitation(email: str, *, name: str, settings: Settings) -> Mail:
+    """For an admin another admin has added."""
+    return Mail(
+        to=email,
+        subject="You have been added to ZDS as an admin",
+        paragraphs=(
+            f"Hello {name},",
+            "You have been added to ZDS as an admin. You can see every fault, invoice and "
+            "installation, and manage technicians and other admins.",
+            f"Sign in with this address, {email}. We will email you a code; there is no password.",
+        ),
+        link=settings.public_url,
+    )
+
+
 def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message = EmailMessage()
     message["From"] = Address(settings.email_from_name, addr_spec=settings.email_from)

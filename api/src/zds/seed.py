@@ -21,7 +21,9 @@ from zds.domain.states import Role
 from zds.models import Client, FeeSchedule, Installation, Site, TechnicianSkill, User
 
 CALL_OUT_FEE_CENTS = 45_000
-"""R450.00, in cents."""
+"""450.00, in cents."""
+
+CURRENCY = "USD"
 
 
 async def seed() -> None:
@@ -148,14 +150,14 @@ async def seed() -> None:
                 version=1,
                 effective_from=date(2025, 1, 1),
                 call_out_fee=CALL_OUT_FEE_CENTS,
-                currency="USD",
+                currency=CURRENCY,
                 created_by=office.id,
             )
         )
 
     print("Seeded:")
     print("  2 clients, 3 sites, 6 installations, 5 users")
-    print(f"  fee schedule v1 — call-out {CALL_OUT_FEE_CENTS / 100:.2f} USD")
+    print(f"  fee schedule v1 — call-out {CALL_OUT_FEE_CENTS / 100:.2f} {CURRENCY}")
     print(f"  Bluestone main gate house installed {today - timedelta(days=9)} (inside the window)")
     print(f"  Bluestone north block installed {date(2025, 1, 10)} (outside)")
     print()

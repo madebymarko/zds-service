@@ -26,6 +26,8 @@ from zds.domain.errors import InvalidRequest
 from zds.domain.states import Role
 from zds.models import Client, Installation, InstallationSource, Site, User
 
+EMAIL_TAKEN = "that email already has a ZDS account"
+
 
 def normalise_email(email: str) -> str:
     return email.strip().lower()

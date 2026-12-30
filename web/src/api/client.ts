@@ -39,6 +39,9 @@ export type InstallationReportOut = Schemas["InstallationReportOut"];
 export type ClientSummaryOut = Schemas["ClientSummaryOut"];
 export type JobCardOut = Schemas["JobCardOut"];
 export type WeekOut = Schemas["WeekOut"];
+export type AdminIn = Schemas["AdminIn"];
+export type AdminUpdateIn = Schemas["AdminUpdateIn"];
+export type AdminOut = Schemas["AdminOut"];
 export type TechnicianIn = Schemas["TechnicianIn"];
 export type TechnicianUpdateIn = Schemas["TechnicianUpdateIn"];
 export type TechnicianOut = Schemas["TechnicianOut"];
@@ -180,6 +183,11 @@ export const api = {
   jobCards: {
     list: () => get<JobCardOut[]>("/job-cards"),
     week: (of?: string) => get<WeekOut>(`/job-cards/week${of ? `?of=${of}` : ""}`),
+  },
+  admins: {
+    list: () => get<AdminOut[]>("/admins"),
+    add: (body: AdminIn) => post<AdminOut>("/admins", body),
+    update: (id: string, body: AdminUpdateIn) => patch<AdminOut>(`/admins/${id}`, body),
   },
   technicians: {
     list: () => get<TechnicianOut[]>("/technicians"),

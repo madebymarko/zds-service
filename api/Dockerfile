@@ -13,15 +13,25 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential curl \
  && rm -rf /var/lib/apt/lists/*
 
-COPY api/pyproject.toml ./
+# The exact versions in uv.lock, so the server runs what was tested. Before the
+# source, so a code change does not install them again.
+COPY api/pyproject.toml api/uv.lock ./
+RUN pip install --no-cache-dir uv \
+ && uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt \
+ && pip install --no-cache-dir -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+
 COPY api/src ./src
 COPY api/alembic ./alembic
 COPY api/alembic.ini ./
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir --no-deps -e .
 
 COPY worker/pyproject.toml /worker/
 COPY worker/src /worker/src
-RUN pip install --no-cache-dir -e /worker
+RUN pip install --no-cache-dir --no-deps -e /worker
+
+RUN useradd --system --no-create-home zds
+USER zds
 
 EXPOSE 8000
 

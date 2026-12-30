@@ -38,6 +38,7 @@ OFFICE_CHANNEL = "zds:office"
 #: starts ``email.`` is skipped by the push loop.
 EMAIL_CLIENT_INVITE = "email.client_invite"
 EMAIL_TECHNICIAN_INVITE = "email.technician_invite"
+EMAIL_ADMIN_INVITE = "email.admin_invite"
 
 
 async def enqueue(

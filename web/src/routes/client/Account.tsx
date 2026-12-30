@@ -33,6 +33,19 @@ export function Account() {
           </div>
         </Card>
       ) : null}
+      {me?.role === "office" ? (
+        <Card>
+          <h3>Admins</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            Add another admin, or deactivate one.
+          </p>
+          <div className="actions">
+            <Link className="btn" to="/admins">
+              Manage admins
+            </Link>
+          </div>
+        </Card>
+      ) : null}
       <NotificationsCard />
       <InstallCard />
 

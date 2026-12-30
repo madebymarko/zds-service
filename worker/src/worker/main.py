@@ -474,6 +474,8 @@ def compose_email(message: Claimed, address: str, name: str, settings: Settings)
         )
     if message.kind == outbox.EMAIL_TECHNICIAN_INVITE:
         return mailer.technician_invitation(address, name=name, settings=settings)
+    if message.kind == outbox.EMAIL_ADMIN_INVITE:
+        return mailer.admin_invitation(address, name=name, settings=settings)
     raise ValueError(f"no email is written for {message.kind}")
 
 

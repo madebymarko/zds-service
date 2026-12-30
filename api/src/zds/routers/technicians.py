@@ -11,7 +11,7 @@ from zds.auth.deps import SessionDep, require_role
 from zds.domain.errors import InvalidRequest
 from zds.domain.states import Role
 from zds.schemas.technicians import TechnicianIn, TechnicianOut, TechnicianUpdateIn
-from zds.services import technicians
+from zds.services import accounts, technicians
 
 router = APIRouter(
     prefix="/technicians",
@@ -38,7 +38,7 @@ async def add_technician(body: TechnicianIn, session: SessionDep) -> TechnicianO
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise InvalidRequest(technicians.EMAIL_TAKEN) from exc
+        raise InvalidRequest(accounts.EMAIL_TAKEN) from exc
     return TechnicianOut.model_validate(
         (await technicians.list_technicians(session, technician_id))[0]
     )

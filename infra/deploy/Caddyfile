@@ -1,0 +1,38 @@
+# SITE_ADDRESS is the domain. Caddy gets and renews its certificate by itself.
+{$SITE_ADDRESS} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# The API's own documentation is for development.
+	@docs path /api/docs* /api/redoc* /api/openapi.json
+	respond @docs 404
+
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			# Pass live updates (/events) on as they happen.
+			flush_interval -1
+			# There is no Cloudflare in front, so this could only be forged. The
+			# API would trust it for the sign-in limit. Caddy already replaces
+			# X-Forwarded-For with the real address.
+			header_up -CF-Connecting-IP
+		}
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		# File names under /assets change with their contents; nothing else does,
+		# and a stale service worker would hold phones on an old version.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@rest not path /assets/*
+		header @rest Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
