@@ -57,7 +57,7 @@ You need [Docker](https://docs.docker.com/get-docker/), [uv](https://docs.astral
 Node 22 (or [mise](https://mise.jdx.dev/), which installs it from `mise.toml`).
 
 ```bash
-git clone git@github.com:madebymarko/zds-service.git
+git clone https://github.com/madebymarko/zds-service.git
 cd zds-service
 cp .env.example .env
 
@@ -160,6 +160,11 @@ infra/     Docker Compose for local development
 PLAN.md    Full specification. "Revision 2" is the current one
 CLAUDE.md  Short version of the rules and conventions
 ```
+
+## Contributing and licence
+
+Please open an issue and wait for a reply before starting work. The code is source-available under
+[PolyForm Noncommercial 1.0.0](LICENSE.md). Commercial use needs my written agreement.
 
 ## Status
 
