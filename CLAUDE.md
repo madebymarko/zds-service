@@ -90,14 +90,15 @@ api/src/zds/
   models/      SQLAlchemy models
   schemas/     Pydantic request/response models
   services/    transitions (the ONLY place faults change state) · outbox · assignment · charges
-               · jobs · feedback · accounts · installations · technicians · job_cards
+               · jobs · feedback · accounts · installations · technicians · admins
+                 · job_cards
   routers/     auth · faults · jobs · invoices · feedback · sites · installations · technicians
-               · job_cards · chat · events (SSE) · push
+               · admins · job_cards · chat · events (SSE) · push
   auth/        OTP issue/verify · session cookie · role deps
   chat/        Anthropic client, troubleshooting knowledge, classification
 worker/        three outbox loops: push, job cards, email
 web/           Vite PWA: client · office · tech
-infra/         terraform · compose
+infra/         compose (local) · deploy (the live server: Caddy, compose, deploy.sh)
 ```
 
 ## Commands

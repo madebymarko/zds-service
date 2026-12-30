@@ -272,6 +272,13 @@ Each phase ends with unit and integration tests green, and `npm run typecheck &&
   changes their name and skills, and deactivates or reactivates them, at `/technicians`
   from the account page. Deactivating signs them out and is refused while they hold open
   jobs. The email cannot be changed: it is how they sign in. Nobody is ever deleted.
+- **Phase 18: admins, and going live.** Asked for by the owner on 2026-12-30.
+  *Done.* An admin adds, renames, deactivates and reactivates other admins at `/admins`.
+  Nobody can deactivate themselves, so one always remains. The live trial runs at
+  https://zds.codepoint.space on one Lightsail server (1 GB, eu-west-2) with Docker Compose
+  and Caddy (`infra/deploy`). This replaces §7's EC2, Terraform and Cloudflare for now.
+  `zds.setup` gives an empty live database its call-out fee and first admin; the demo seed
+  never runs there.
 
 Required integration tests replacing §10's warranty and quote tests:
 - `POST /faults` without the charge notice is refused, and with it the fault lands

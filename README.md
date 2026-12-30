@@ -19,7 +19,7 @@ admin sees everything as it happens.
 
 **Admin**
 - Watches a live board of faults and can reassign or cancel them
-- Adds technicians, sets their skills and deactivates them
+- Adds technicians and other admins, sets technicians' skills, and deactivates accounts
 - Sees every invoice, and can void and reissue one
 - Reads client feedback, installation reports and job cards
 
@@ -162,4 +162,5 @@ CLAUDE.md  Short version of the rules and conventions
 
 ## Status
 
-The app runs locally. Before it can go live it still needs a production deployment.
+A trial runs at https://zds.codepoint.space. Deploy the current commit with
+`infra/deploy/deploy.sh`, which needs the server's SSH key.
